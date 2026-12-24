@@ -12,7 +12,9 @@ foreach ($file in $files) {
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $source = Get-Content Night2155.cs -Raw -Encoding UTF8
+$source += "`n" + (Get-Content tests/ScheduleTests.cs -Raw -Encoding UTF8)
 Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies 'System.Windows.Forms.dll','System.Drawing.dll','System.dll'
 if (![Night2155.Program].GetMethod('Run')) { throw 'Missing entry point' }
+[ScheduleTests]::Main()
 New-Item -ItemType Directory -Path bin -Force | Out-Null
 Compress-Archive -LiteralPath $files -DestinationPath "bin/Oyasumi-Broadcast-$version.zip" -Force

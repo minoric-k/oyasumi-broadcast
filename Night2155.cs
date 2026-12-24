@@ -13,7 +13,7 @@ namespace Night2155 {
    if (previewMode != 0) { RunContext(sound, previewMode); return; }
    bool created;
    using (Mutex mutex = new Mutex(true, "Local\\Night2155-v1", out created)) {
-    if (!created) { MessageBox.Show("2155 はすでに起動しています。通知領域のアイコンから操作できます。", "2155"); return; }
+    if (!created) { MessageBox.Show("おやすみ放送局 はすでに起動しています。通知領域のアイコンから操作できます。", "おやすみ放送局"); return; }
     RunContext(sound, 0);
    }
   }
@@ -24,12 +24,28 @@ namespace Night2155 {
    using (NightContext context = new NightContext(sound, previewMode)) Application.Run(context);
   }
  }
+ public sealed class BroadcastSchedule {
+  DateTime lastWarning = DateTime.MinValue, lastEnd = DateTime.MinValue;
+  public int TakeDue(DateTime now) {
+   TimeSpan t = now.TimeOfDay;
+   if (t >= new TimeSpan(22,0,0)) {
+    if (lastEnd == now.Date) return 0;
+    lastEnd = lastWarning = now.Date;
+    return 2200;
+   }
+   if (t >= new TimeSpan(21,55,0) && lastWarning != now.Date) {
+    lastWarning = now.Date;
+    return 2155;
+   }
+   return 0;
+  }
+ }
  public sealed class NightContext : ApplicationContext {
   readonly NotifyIcon tray;
   readonly System.Windows.Forms.Timer timer;
   readonly bool sound, previewOnly;
   readonly System.Collections.Generic.List<Broadcast> windows = new System.Collections.Generic.List<Broadcast>();
-  DateTime lastWarning = DateTime.MinValue, lastEnd = DateTime.MinValue;
+  readonly BroadcastSchedule schedule = new BroadcastSchedule();
   bool closing = false;
   public NightContext(bool enableSound, int previewMode) {
    sound = enableSound;
@@ -46,20 +62,15 @@ namespace Night2155 {
    menu.Items.Add("2200 を試写", null, delegate { ShowBroadcast(true, true); });
    menu.Items.Add(new ToolStripSeparator());
    menu.Items.Add("常駐を終了", null, delegate { ExitThread(); });
-   tray = new NotifyIcon { Icon = SystemIcons.Information, Text = "2155 v0.2 | PCおやすみ番組", ContextMenuStrip = menu, Visible = true };
+   tray = new NotifyIcon { Icon = SystemIcons.Information, Text = "おやすみ放送局 v0.3.0-dev", ContextMenuStrip = menu, Visible = true };
    tray.DoubleClick += delegate { ShowBroadcast(false, true); };
    timer = new System.Windows.Forms.Timer { Interval = 1000 };
    timer.Tick += delegate { CheckTime(); };
    timer.Start();
   }
   void CheckTime() {
-   DateTime now = DateTime.Now;
-   TimeSpan t = now.TimeOfDay;
-   if (t >= new TimeSpan(22,0,0)) {
-    if (lastEnd != now.Date) { lastEnd = now.Date; lastWarning = now.Date; ShowBroadcast(true, false); }
-   } else if (t >= new TimeSpan(21,55,0) && lastWarning != now.Date) {
-    lastWarning = now.Date; ShowBroadcast(false, false);
-   }
+   int due = schedule.TakeDue(DateTime.Now);
+   if (due != 0) ShowBroadcast(due == 2200, false);
   }
   void Dismiss() {
    if (closing) return;
@@ -145,7 +156,7 @@ namespace Night2155 {
     Fill(g,"#F5D68B",808,33,69,69); Fill(g,"#172440",832,22,65,65);
    } else { Fill(g,"#EACB93",360,142,240,210); Fill(g,"#F3DCB3",381,157,198,182); }
    CenterText(g,end?"2 2 0 0":"2 1 5 5",foreground,76,72,true,"Segoe UI");
-   CenterText(g,end?"PC おやすみ番組  /  終了放送":"PC おやすみ番組  /  予告放送",secondary,17,125,false,"Yu Gothic UI");
+   CenterText(g,end?"おやすみ放送局  /  終了放送":"おやすみ放送局  /  予告放送",secondary,17,125,false,"Yu Gothic UI");
    float bob=end?0:(float)(4*Math.Sin(elapsed*2));
    GraphicsState state=g.Save(); g.TranslateTransform(0,bob);
    Fill(g,end?"#435574":"#D8BD92",385,306,190,25);
