@@ -18,6 +18,9 @@ jobs:
       - name: Compile and package with Windows PowerShell 5.1
         shell: powershell
         run: ./scripts/build.ps1
+      - name: Check the packaged previews and startup shortcut
+        shell: powershell
+        run: ./tests/windows-smoke.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: oyasumi-broadcast-windows

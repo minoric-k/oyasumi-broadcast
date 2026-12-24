@@ -1,0 +1,71 @@
+# Run on a disposable Windows runner with a desktop session.
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+$version = (Get-Content (Join-Path $repo 'VERSION') -Raw).Trim()
+$archive = Join-Path $repo "bin/Oyasumi-Broadcast-$version.zip"
+$testRoot = Join-Path $env:RUNNER_TEMP "Oyasumi Broadcast $([guid]::NewGuid())"
+Expand-Archive -LiteralPath $archive -DestinationPath $testRoot
+$app = Join-Path $testRoot '2155.ps1'
+$powershell = Join-Path $PSHOME 'powershell.exe'
+$appArgs = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $app + '"'))
+$shortcutPath = Join-Path ([Environment]::GetFolderPath('Startup')) '2155.lnk'
+
+function Invoke-StartupOperation([string]$Operation) {
+    $process = Start-Process -FilePath $powershell -ArgumentList ($appArgs + $Operation) -PassThru
+    try {
+        if (!$process.WaitForExit(15000)) { throw "$Operation timed out" }
+        if ($process.ExitCode -ne 0) { throw "$Operation exited with $($process.ExitCode)" }
+    } finally {
+        if (!$process.HasExited) { $process.Kill() }
+        $process.Dispose()
+    }
+}
+
+if (Test-Path -LiteralPath $shortcutPath) {
+    throw 'The test requires an unused startup shortcut path.'
+}
+try {
+    Invoke-StartupOperation -Operation '-InstallStartup'
+    if (!(Test-Path -LiteralPath $shortcutPath -PathType Leaf)) { throw 'Startup shortcut missing' }
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($shortcutPath)
+    if ($shortcut.TargetPath -ne $powershell -or $shortcut.WorkingDirectory -ne $testRoot -or
+        !$shortcut.Arguments.EndsWith(('-File "' + $app + '"'))) {
+        throw 'Startup shortcut does not launch the packaged script'
+    }
+} finally {
+    if (Test-Path -LiteralPath $shortcutPath) {
+        Invoke-StartupOperation -Operation '-RemoveStartup'
+    }
+}
+if (Test-Path -LiteralPath $shortcutPath) { throw 'Startup shortcut was not removed' }
+Write-Host 'Startup shortcut installed and removed successfully.'
+
+Add-Type -Path (Join-Path $PSScriptRoot 'WindowsPreview.cs')
+[void][WindowsPreview]::SetProcessDPIAware()
+Add-Type -AssemblyName System.Windows.Forms
+foreach ($mode in '2155', '2200') {
+    $preview = Start-Process -FilePath $powershell -WindowStyle Hidden -PassThru `
+        -ArgumentList ($appArgs + @('-Preview', $mode, '-Silent'))
+    try {
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $window = [IntPtr]::Zero
+        while ($timer.Elapsed.TotalSeconds -lt 25 -and !$preview.HasExited) {
+            $window = [WindowsPreview]::Find($preview.Id, $mode)
+            if ($window -ne [IntPtr]::Zero) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($window -eq [IntPtr]::Zero) { throw "Preview $mode did not show its window" }
+        $bounds = [Windows.Forms.Screen]::FromHandle($window).Bounds
+        if (![WindowsPreview]::MatchesBounds($window, $bounds.Left, $bounds.Top, $bounds.Right, $bounds.Bottom)) {
+            throw "Preview $mode does not cover its screen"
+        }
+        [WindowsPreview]::PressEscape($window)
+        if (!$preview.WaitForExit(5000)) { throw "Preview $mode did not close with Escape" }
+        if ($preview.ExitCode -ne 0) { throw "Preview $mode exited with $($preview.ExitCode)" }
+        Write-Host "Preview $mode covered its screen and closed with Escape."
+    } finally {
+        if (!$preview.HasExited) { $preview.Kill() }
+        $preview.Dispose()
+    }
+}
