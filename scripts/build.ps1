@@ -1,0 +1,18 @@
+# Run in a fresh Windows PowerShell 5.1 process.
+$ErrorActionPreference = 'Stop'
+Set-Location (Split-Path -Parent $PSScriptRoot)
+$version = (Get-Content VERSION -Raw).Trim()
+if ($version -notmatch '^\d+\.\d+(\.\d+)?(-dev)?$') { throw 'Invalid VERSION' }
+$files = @('2155.ps1','Night2155.cs','Start.cmd','Test-2155.cmd','Test-2200.cmd',
+           'InstallStartup.cmd','RemoveStartup.cmd','README.txt','CHANGELOG.md','VERSION')
+foreach ($file in $files) {
+    if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
+}
+[void][scriptblock]::Create((Get-Content 2155.ps1 -Raw -Encoding UTF8))
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$source = Get-Content Night2155.cs -Raw -Encoding UTF8
+Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies 'System.Windows.Forms.dll','System.Drawing.dll','System.dll'
+if (![Night2155.Program].GetMethod('Run')) { throw 'Missing entry point' }
+New-Item -ItemType Directory -Path bin -Force | Out-Null
+Compress-Archive -LiteralPath $files -DestinationPath "bin/Oyasumi-Broadcast-$version.zip" -Force
