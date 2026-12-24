@@ -69,3 +69,35 @@ foreach ($mode in '2155', '2200') {
         $preview.Dispose()
     }
 }
+
+# Exercise the resident launcher and the command it uses for a background check.
+# The replacement script lives only in the disposable test folder.
+$checkFile = Join-Path $testRoot 'update-check-arguments.txt'
+@'
+param([string]$Action, [string]$CurrentVersion)
+Set-Content -LiteralPath (Join-Path $PSScriptRoot 'update-check-arguments.txt') -Value "$Action $CurrentVersion"
+'@ | Set-Content -LiteralPath (Join-Path $testRoot 'Updater.ps1') -Encoding ASCII
+
+$resident = Start-Process -FilePath $powershell -WindowStyle Hidden -PassThru `
+    -ArgumentList ($appArgs + @('-Silent', '-SkipUpdate'))
+try {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalSeconds -lt 25 -and !$resident.HasExited) {
+        if (Test-Path -LiteralPath $checkFile -PathType Leaf) {
+            $received = (Get-Content -LiteralPath $checkFile -Raw -ErrorAction SilentlyContinue)
+            if ($received -and $received.Trim() -ceq "Check $version") { break }
+        }
+        foreach ($mode in '2155', '2200') {
+            $window = [WindowsPreview]::Find($resident.Id, $mode)
+            if ($window -ne [IntPtr]::Zero) { [WindowsPreview]::PressEscape($window) }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    if (!$received -or $received.Trim() -cne "Check $version") {
+        throw 'The resident process did not launch its background update check'
+    }
+    Write-Host 'The resident process launched a background check with the installed version.'
+} finally {
+    if (!$resident.HasExited) { $resident.Kill() }
+    $resident.Dispose()
+}
