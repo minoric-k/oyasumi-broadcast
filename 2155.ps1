@@ -1,8 +1,16 @@
-﻿param([switch]$InstallStartup, [switch]$RemoveStartup, [switch]$Silent)
+﻿param(
+    [switch]$InstallStartup,
+    [switch]$RemoveStartup,
+    [switch]$Silent,
+    [ValidateSet('2155','2200')][string]$Preview
+)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $shortcutPath = Join-Path ([Environment]::GetFolderPath('Startup')) '2155.lnk'
 try {
+    if (($InstallStartup -and $RemoveStartup) -or ($Preview -and ($InstallStartup -or $RemoveStartup))) {
+        throw 'Specify only one operation: InstallStartup, RemoveStartup, or Preview.'
+    }
     if ($InstallStartup) {
         $shell = New-Object -ComObject WScript.Shell
         $shortcut = $shell.CreateShortcut($shortcutPath)
@@ -23,7 +31,9 @@ try {
     Add-Type -AssemblyName System.Drawing
     $source = Get-Content -LiteralPath (Join-Path $root 'Night2155.cs') -Raw -Encoding UTF8
     Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies 'System.Windows.Forms.dll','System.Drawing.dll','System.dll'
-    [Night2155.Program]::Run(-not $Silent.IsPresent)
+    $previewMode = 0
+    if ($Preview) { $previewMode = [int]$Preview }
+    [Night2155.Program]::Run((-not $Silent.IsPresent), $previewMode)
 } catch {
     $log = Join-Path $env:TEMP '2155-error.log'
     $_ | Out-String | Set-Content -LiteralPath $log -Encoding UTF8

@@ -8,32 +8,45 @@ using System.Runtime.InteropServices;
 namespace Night2155 {
  public static class Program {
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-  public static void Run(bool sound) {
+  public static void Run(bool sound, int previewMode) {
+   if (previewMode != 0 && previewMode != 2155 && previewMode != 2200) throw new ArgumentOutOfRangeException("previewMode");
+   if (previewMode != 0) { RunContext(sound, previewMode); return; }
    bool created;
    using (Mutex mutex = new Mutex(true, "Local\\Night2155-v1", out created)) {
     if (!created) { MessageBox.Show("2155 はすでに起動しています。通知領域のアイコンから操作できます。", "2155"); return; }
-    try { SetProcessDPIAware(); } catch { }
-    Application.EnableVisualStyles();
-    Application.SetCompatibleTextRenderingDefault(false);
-    using (NightContext context = new NightContext(sound)) Application.Run(context);
+    RunContext(sound, 0);
    }
+  }
+  static void RunContext(bool sound, int previewMode) {
+   try { SetProcessDPIAware(); } catch { }
+   Application.EnableVisualStyles();
+   Application.SetCompatibleTextRenderingDefault(false);
+   using (NightContext context = new NightContext(sound, previewMode)) Application.Run(context);
   }
  }
  public sealed class NightContext : ApplicationContext {
   readonly NotifyIcon tray;
   readonly System.Windows.Forms.Timer timer;
-  readonly bool sound;
+  readonly bool sound, previewOnly;
   readonly System.Collections.Generic.List<Broadcast> windows = new System.Collections.Generic.List<Broadcast>();
   DateTime lastWarning = DateTime.MinValue, lastEnd = DateTime.MinValue;
   bool closing = false;
-  public NightContext(bool enableSound) {
+  public NightContext(bool enableSound, int previewMode) {
    sound = enableSound;
+   previewOnly = previewMode != 0;
+   if (previewOnly) {
+    // Start after the message loop is running, with no resident timer or tray icon.
+    timer = new System.Windows.Forms.Timer { Interval = 50 };
+    timer.Tick += delegate { timer.Stop(); ShowBroadcast(previewMode == 2200, true); };
+    timer.Start();
+    return;
+   }
    ContextMenuStrip menu = new ContextMenuStrip();
    menu.Items.Add("2155 を試写", null, delegate { ShowBroadcast(false, true); });
    menu.Items.Add("2200 を試写", null, delegate { ShowBroadcast(true, true); });
    menu.Items.Add(new ToolStripSeparator());
    menu.Items.Add("常駐を終了", null, delegate { ExitThread(); });
-   tray = new NotifyIcon { Icon = SystemIcons.Information, Text = "2155 | PCおやすみ番組", ContextMenuStrip = menu, Visible = true };
+   tray = new NotifyIcon { Icon = SystemIcons.Information, Text = "2155 v0.2 | PCおやすみ番組", ContextMenuStrip = menu, Visible = true };
    tray.DoubleClick += delegate { ShowBroadcast(false, true); };
    timer = new System.Windows.Forms.Timer { Interval = 1000 };
    timer.Tick += delegate { CheckTime(); };
@@ -50,12 +63,19 @@ namespace Night2155 {
   }
   void Dismiss() {
    if (closing) return;
+   CloseWindows();
+   if (previewOnly) ExitThread();
+  }
+  void CloseWindows() {
+   if (closing) return;
    closing = true;
-   foreach (Broadcast w in windows.ToArray()) { if (!w.IsDisposed) w.Close(); }
-   windows.Clear(); closing = false;
+   try {
+    foreach (Broadcast w in windows.ToArray()) { if (!w.IsDisposed) w.Close(); }
+    windows.Clear();
+   } finally { closing = false; }
   }
   void ShowBroadcast(bool end, bool preview) {
-   Dismiss();
+   CloseWindows();
    foreach (Screen screen in Screen.AllScreens) {
     Broadcast w = new Broadcast(screen, end, preview, Dismiss);
     windows.Add(w); w.Show();
@@ -64,7 +84,7 @@ namespace Night2155 {
    if (sound) { try { if (end) System.Media.SystemSounds.Asterisk.Play(); else System.Media.SystemSounds.Exclamation.Play(); } catch { } }
   }
   protected override void ExitThreadCore() {
-   timer.Stop(); Dismiss(); tray.Visible = false; tray.Dispose(); timer.Dispose(); base.ExitThreadCore();
+   timer.Stop(); CloseWindows(); if (tray != null) { tray.Visible = false; tray.Dispose(); } timer.Dispose(); base.ExitThreadCore();
   }
  }
  public sealed class Broadcast : Form {
