@@ -4,7 +4,7 @@ Set-Location (Split-Path -Parent $PSScriptRoot)
 $version = (Get-Content VERSION -Raw).Trim()
 if ($version -notmatch '^\d+\.\d+(\.\d+)?(-dev|-preview\.[1-9]\d*)?$') { throw 'Invalid VERSION' }
 $files = @('2155.ps1','Night2155.cs','Start.cmd','Test-2155.cmd','Test-2200.cmd',
-           'Updater.ps1','EnableUpdates.cmd','DisableUpdates.cmd',
+           'Updater.ps1',
            'InstallStartup.cmd','RemoveStartup.cmd','README.txt','CHANGELOG.md','VERSION')
 foreach ($file in $files) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }

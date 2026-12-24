@@ -1,9 +1,12 @@
-param([switch]$Configure, [switch]$Disable)
+param(
+    [ValidateSet('Check', 'Install')][string]$Action,
+    [string]$CurrentVersion,
+    [string]$TargetVersion
+)
 $ErrorActionPreference = 'Stop'
 
 $script:OyasumiReleaseApi = 'https://api.github.com/repos/minoric-k/oyasumi-broadcast'
 $script:OyasumiUpdateHome = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OyasumiBroadcast'
-$script:OyasumiTokenFile = Join-Path $script:OyasumiUpdateHome 'update-credential.txt'
 $script:OyasumiPackageLimit = 16MB
 
 function Read-OyasumiVersion([string]$Value) {
@@ -28,34 +31,25 @@ function New-OyasumiHttpClient {
     $client
 }
 
-function Receive-OyasumiResponse($Client, [uri]$Uri, [string]$Accept, [Security.SecureString]$Token) {
+function Receive-OyasumiResponse($Client, [uri]$Uri, [string]$Accept) {
     $request = New-Object System.Net.Http.HttpRequestMessage -ArgumentList @([System.Net.Http.HttpMethod]::Get, $Uri)
     $request.Headers.UserAgent.ParseAdd('OyasumiBroadcast/1.0')
     $request.Headers.Accept.ParseAdd($Accept)
-    $tokenPointer = [IntPtr]::Zero
     try {
-        if ($Token -and $Token.Length -gt 0 -and $Uri.Host -eq 'api.github.com') {
-            $tokenPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Token)
-            $request.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new(
-                'Bearer', [Runtime.InteropServices.Marshal]::PtrToStringBSTR($tokenPointer))
-        }
         $Client.SendAsync($request).GetAwaiter().GetResult()
-    } finally {
-        if ($tokenPointer -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($tokenPointer) }
-        $request.Dispose()
-    }
+    } finally { $request.Dispose() }
 }
 
-function Get-OyasumiReleases($Client, [Security.SecureString]$Token) {
-    $response = Receive-OyasumiResponse $Client "$($script:OyasumiReleaseApi)/releases?per_page=30" 'application/vnd.github+json' $Token
+function Get-OyasumiReleases($Client) {
+    $response = Receive-OyasumiResponse $Client "$($script:OyasumiReleaseApi)/releases?per_page=30" 'application/vnd.github+json'
     try {
         if (!$response.IsSuccessStatusCode) { throw "GitHub Releases returned HTTP $([int]$response.StatusCode)." }
         $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
     } finally { $response.Dispose() }
 }
 
-function Save-OyasumiAsset($Client, [Security.SecureString]$Token, [long]$Id, [string]$Path) {
-    $response = Receive-OyasumiResponse $Client "$($script:OyasumiReleaseApi)/releases/assets/$Id" 'application/octet-stream' $Token
+function Save-OyasumiAsset($Client, [long]$Id, [string]$Path) {
+    $response = Receive-OyasumiResponse $Client "$($script:OyasumiReleaseApi)/releases/assets/$Id" 'application/octet-stream'
     try {
         if ([int]$response.StatusCode -eq 302) {
             $url = $response.Headers.Location
@@ -64,7 +58,7 @@ function Save-OyasumiAsset($Client, [Security.SecureString]$Token, [long]$Id, [s
                 throw 'Unexpected GitHub download location.'
             }
             $response.Dispose()
-            $response = Receive-OyasumiResponse $Client $url 'application/octet-stream' $null
+            $response = Receive-OyasumiResponse $Client $url 'application/octet-stream'
         }
         if (!$response.IsSuccessStatusCode) { throw "GitHub download returned HTTP $([int]$response.StatusCode)." }
         $stream = [IO.File]::Create($Path)
@@ -89,7 +83,7 @@ function Find-OyasumiPackage([string]$Root, [string]$Cache) {
     $best
 }
 
-function Install-OyasumiPackage($Client, [Security.SecureString]$Token, $Asset, [string]$Version, [string]$Cache) {
+function Install-OyasumiPackage($Client, $Asset, [string]$Version, [string]$Cache) {
     if ($Asset.digest -cnotmatch '^sha256:([a-fA-F0-9]{64})$' -or $Asset.size -le 0 -or
         $Asset.size -gt $script:OyasumiPackageLimit -or $Asset.id -le 0) {
         throw 'The release asset has invalid size or checksum metadata.'
@@ -100,7 +94,7 @@ function Install-OyasumiPackage($Client, [Security.SecureString]$Token, $Asset, 
     $contents = Join-Path $staging 'contents'
     New-Item -ItemType Directory -Path $staging | Out-Null
     try {
-        [void](Save-OyasumiAsset $Client $Token $Asset.id $zipPath)
+        [void](Save-OyasumiAsset $Client $Asset.id $zipPath)
         if ((Get-Item -LiteralPath $zipPath).Length -ne $Asset.size -or
             (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash -ne $expected) {
             throw 'The release ZIP checksum does not match.'
@@ -136,87 +130,63 @@ function Install-OyasumiPackage($Client, [Security.SecureString]$Token, $Asset, 
     }
 }
 
-function Resolve-OyasumiApp([string]$Root, [string]$UpdateHome = $script:OyasumiUpdateHome) {
-    $tokenFile = Join-Path $UpdateHome 'update-credential.txt'
-    $cache = Join-Path $UpdateHome 'versions'
-    $installed = Find-OyasumiPackage $Root $cache
-    if (!(Test-Path -LiteralPath $tokenFile -PathType Leaf)) { return $installed.Directory }
-    $mutex = New-Object System.Threading.Mutex -ArgumentList @($false, 'Local\OyasumiBroadcast-Update')
-    $locked = $false
-    $client = $null
-    $token = $null
-    try {
-        try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
-        if (!$locked) { return $installed.Directory }
-        $installed = Find-OyasumiPackage $Root $cache
-        $tokenText = (Get-Content -LiteralPath $tokenFile -Raw).Trim()
-        if ($tokenText -cne 'public') { $token = ConvertTo-SecureString $tokenText }
-        $client = New-OyasumiHttpClient
-        $best = $installed.Order
-        $asset = $null
-        foreach ($release in (Get-OyasumiReleases $client $token)) {
-            if ($release.draft -or $release.tag_name -cnotmatch '^v(.+)$') { continue }
-            $name = $Matches[1]
-            $order = Read-OyasumiVersion $name
-            if (!$order -or $order -le $best -or $name.EndsWith('-dev') -or
-                ($name.Contains('-') -ne $release.prerelease) -or
-                (!$installed.Name.Contains('-') -and $release.prerelease)) { continue }
-            $matchesAsset = @($release.assets | Where-Object { $_.name -ceq "Oyasumi-Broadcast-$name.zip" -and $_.state -eq 'uploaded' })
-            if ($matchesAsset.Count -ne 1) { continue }
-            $best = $order
-            $version = $name
-            $asset = $matchesAsset[0]
-        }
-        if ($asset) {
-            New-Item -ItemType Directory -Path $cache -Force | Out-Null
-            return (Install-OyasumiPackage $client $token $asset $version $cache)
-        }
-    } catch {
-        # Avoid logging credentials or temporary download URLs from the HTTP client.
-        Add-Content -LiteralPath (Join-Path $UpdateHome 'update.log') -Value "$(Get-Date -Format s) Update check failed. Keeping $($installed.Name)." -ErrorAction SilentlyContinue
-    } finally {
-        if ($token) { $token.Dispose() }
-        if ($client) { $client.Dispose() }
-        if ($locked) { $mutex.ReleaseMutex() }
-        $mutex.Dispose()
+function Find-OyasumiRelease($Client, [string]$InstalledVersion, [string]$TargetVersion) {
+    $best = Read-OyasumiVersion $InstalledVersion
+    if (!$best) { throw 'Invalid installed version.' }
+
+    $candidate = $null
+    foreach ($release in (Get-OyasumiReleases $Client)) {
+        if ($release.draft -or $release.tag_name -cnotmatch '^v(.+)$') { continue }
+        $name = $Matches[1]
+        $order = Read-OyasumiVersion $name
+        if (!$order -or $order -le $best -or $name.EndsWith('-dev') -or
+            ($name.Contains('-') -ne $release.prerelease) -or
+            (!$InstalledVersion.Contains('-') -and $release.prerelease) -or
+            ($TargetVersion -and $name -cne $TargetVersion)) { continue }
+        $matchingAssets = @($release.assets | Where-Object { $_.name -ceq "Oyasumi-Broadcast-$name.zip" -and $_.state -eq 'uploaded' })
+        if ($matchingAssets.Count -ne 1) { continue }
+        $best = $order
+        $candidate = [pscustomobject]@{ Version = $name; Asset = $matchingAssets[0] }
     }
-    $installed.Directory
+    $candidate
 }
 
-if ($Disable) {
-    if (Test-Path -LiteralPath $script:OyasumiTokenFile -PathType Leaf) {
-        Remove-Item -LiteralPath $script:OyasumiTokenFile -Force
-    }
-    Write-Host 'Automatic update checks are disabled for this Windows account.'
-    return
-}
-
-if ($Configure) {
-    Write-Host 'Use a GitHub fine-grained token for minoric-k/oyasumi-broadcast with Contents: Read-only.'
-    Write-Host 'Paste it only into this Windows prompt. Leave blank only for a public repository.'
-    $token = Read-Host 'GitHub token' -AsSecureString
+function Invoke-OyasumiUpdate([string]$InstalledVersion, [string]$TargetVersion, [string]$UpdateHome = $script:OyasumiUpdateHome) {
     $client = New-OyasumiHttpClient
     try {
-        Get-OyasumiReleases $client $token | Out-Null
-        New-Item -ItemType Directory -Path $script:OyasumiUpdateHome -Force | Out-Null
-        $temporary = Join-Path $script:OyasumiUpdateHome ('.credential-' + [guid]::NewGuid().ToString('N'))
-        try {
-            $encrypted = if ($token.Length -gt 0) { ConvertFrom-SecureString $token } else { 'public' }
-            Set-Content -LiteralPath $temporary -Value $encrypted -Encoding ASCII
-            if ([IO.File]::Exists($script:OyasumiTokenFile)) {
-                [IO.File]::Replace($temporary, $script:OyasumiTokenFile, $null)
-            } else {
-                [IO.File]::Move($temporary, $script:OyasumiTokenFile)
-            }
-        } finally {
-            if ([IO.File]::Exists($temporary)) { Remove-Item -LiteralPath $temporary -Force }
+        $candidate = Find-OyasumiRelease $client $InstalledVersion $TargetVersion
+        if (!$TargetVersion) {
+            if ($candidate) { $candidate.Version }
+            return
         }
-        Write-Host 'Automatic updates enabled for this Windows account.'
+        if (!$candidate) { throw 'The selected update is no longer available.' }
+
+        $cache = Join-Path $UpdateHome 'versions'
+        $mutex = New-Object System.Threading.Mutex -ArgumentList @($false, 'Local\OyasumiBroadcast-Update')
+        $locked = $false
+        try {
+            try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
+            if (!$locked) { throw 'Another update is already in progress.' }
+            $destination = Join-Path $cache $candidate.Version
+            if (!(Test-Path -LiteralPath (Join-Path $destination '2155.ps1') -PathType Leaf)) {
+                New-Item -ItemType Directory -Path $cache -Force | Out-Null
+                [void](Install-OyasumiPackage $client $candidate.Asset $candidate.Version $cache)
+            }
+            $candidate.Version
+        } finally {
+            if ($locked) { $mutex.ReleaseMutex() }
+            $mutex.Dispose()
+        }
+    } finally { $client.Dispose() }
+}
+
+if ($Action) {
+    try {
+        if ($Action -eq 'Install' -and !(Read-OyasumiVersion $TargetVersion)) { throw 'Invalid update version.' }
+        Invoke-OyasumiUpdate $CurrentVersion $TargetVersion
     } catch {
-        Write-Host 'Could not enable updates. Verify the connection and the token permissions, then try again.'
+        # Keep network URLs and response headers out of development logs.
+        [Console]::Error.WriteLine('Could not check or install the update.')
         exit 1
-    } finally {
-        $token.Dispose()
-        $client.Dispose()
     }
 }

@@ -6,12 +6,12 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
-      publish_private_preview:
-        description: Publish the tested build as a private GitHub prerelease
+      publish_preview:
+        description: Publish the tested build as a GitHub prerelease
         type: boolean
         default: false
-      verify_private_update:
-        description: Verify download from the matching private GitHub release
+      verify_public_update:
+        description: Verify download from the matching public GitHub release
         type: boolean
         default: false
 permissions:
@@ -33,11 +33,9 @@ jobs:
       - name: Check automatic update installation and offline fallback
         shell: powershell
         run: ./tests/windows-update.ps1
-      - name: Verify automatic update from the private release
-        if: inputs.verify_private_update
+      - name: Verify unauthenticated update from the public release
+        if: inputs.verify_public_update
         shell: powershell
-        env:
-          OYASUMI_TEST_TOKEN: ${{ github.token }}
         run: ./tests/windows-update.ps1 -Live
       - uses: actions/upload-artifact@v4
         with:
@@ -46,27 +44,25 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   publish-preview:
-    if: inputs.publish_private_preview && github.event.repository.private && startsWith(github.ref, 'refs/heads/dev/')
+    if: inputs.publish_preview && startsWith(github.ref, 'refs/heads/dev/')
     needs: build
     runs-on: windows-latest
     timeout-minutes: 5
     permissions:
       contents: write
     concurrency:
-      group: private-preview-publication
+      group: preview-publication
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: oyasumi-broadcast-windows
           path: release
-      - name: Publish the verified prerelease to the private repository
+      - name: Publish the verified prerelease
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $visibility = gh api "repos/$env:GITHUB_REPOSITORY" --jq .visibility
-          if ($LASTEXITCODE -ne 0 -or $visibility -ne 'private') { throw 'A private repository is required.' }
           $packages = @(Get-ChildItem -Path release -Filter '*.zip' -File)
           if ($packages.Count -ne 1 -or $packages[0].Name -cnotmatch '^Oyasumi-Broadcast-(\d+\.\d+\.\d+-preview\.[1-9]\d*)\.zip$') {
               throw 'Expected exactly one numbered preview ZIP.'

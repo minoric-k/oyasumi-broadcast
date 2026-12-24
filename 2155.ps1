@@ -31,7 +31,7 @@ try {
     if (!$Preview -and !$SkipUpdate) {
         try {
             . (Join-Path $root 'Updater.ps1')
-            $appRoot = Resolve-OyasumiApp $root
+            $appRoot = (Find-OyasumiPackage $root (Join-Path $script:OyasumiUpdateHome 'versions')).Directory
             if ($appRoot -isnot [string] -or !$appRoot) { $appRoot = $root }
         } catch {
             $appRoot = $root
@@ -48,7 +48,7 @@ try {
     $previewMode = 0
     if ($Preview) { $previewMode = [int]$Preview }
     $appVersion = (Get-Content -LiteralPath (Join-Path $root 'VERSION') -Raw).Trim()
-    [Night2155.Program]::Run((-not $Silent.IsPresent), $previewMode, $appVersion)
+    [Night2155.Program]::Run((-not $Silent.IsPresent), $previewMode, $appVersion, $root)
 } catch {
     $log = Join-Path $env:TEMP '2155-error.log'
     $_ | Out-String | Set-Content -LiteralPath $log -Encoding UTF8

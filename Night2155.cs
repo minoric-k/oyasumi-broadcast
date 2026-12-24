@@ -4,24 +4,47 @@ using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using System.Threading;
 using System.Runtime.InteropServices;
+using System.Diagnostics;
+using System.IO;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 
 namespace Night2155 {
  public static class Program {
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-  public static void Run(bool sound, int previewMode, string version) {
+  public static void Run(bool sound, int previewMode, string version, string root) {
    if (previewMode != 0 && previewMode != 2155 && previewMode != 2200) throw new ArgumentOutOfRangeException("previewMode");
-   if (previewMode != 0) { RunContext(sound, previewMode, version); return; }
+   if (previewMode != 0) { RunContext(sound, previewMode, version, root); return; }
    bool created;
+   string restartScript;
    using (Mutex mutex = new Mutex(true, "Local\\Night2155-v1", out created)) {
     if (!created) { MessageBox.Show("おやすみ放送局 はすでに起動しています。通知領域のアイコンから操作できます。", "おやすみ放送局"); return; }
-    RunContext(sound, 0, version);
+    restartScript = RunContext(sound, 0, version, root);
+   }
+   if (restartScript != null) {
+    try {
+     using (Process next = Process.Start(PowerShell(restartScript, "-SkipUpdate" + (sound ? "" : " -Silent")))) { }
+    } catch {
+     MessageBox.Show("更新は保存されました。Start.cmd から再起動してください。", "おやすみ放送局");
+    }
    }
   }
-  static void RunContext(bool sound, int previewMode, string version) {
+  internal static ProcessStartInfo PowerShell(string script, string arguments) {
+   return new ProcessStartInfo {
+    FileName = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+    Arguments = "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\" " + arguments,
+    UseShellExecute = false,
+    CreateNoWindow = true
+   };
+  }
+  static string RunContext(bool sound, int previewMode, string version, string root) {
    try { SetProcessDPIAware(); } catch { }
    Application.EnableVisualStyles();
    Application.SetCompatibleTextRenderingDefault(false);
-   using (NightContext context = new NightContext(sound, previewMode, version)) Application.Run(context);
+   using (NightContext context = new NightContext(sound, previewMode, version, root)) {
+    Application.Run(context);
+    return context.RestartScript;
+   }
   }
  }
  public sealed class BroadcastSchedule {
@@ -44,11 +67,20 @@ namespace Night2155 {
   readonly NotifyIcon tray;
   readonly System.Windows.Forms.Timer timer;
   readonly bool sound, previewOnly;
+  readonly string version, root;
+  readonly ToolStripMenuItem updateItem;
   readonly System.Collections.Generic.List<Broadcast> windows = new System.Collections.Generic.List<Broadcast>();
   readonly BroadcastSchedule schedule = new BroadcastSchedule();
+  Task<string> updateTask;
+  DateTime nextUpdateCheck = DateTime.UtcNow.AddSeconds(5);
+  string offeredVersion, downloadedVersion;
+  bool installingUpdate, manualCheck;
   bool closing = false;
-  public NightContext(bool enableSound, int previewMode, string version) {
+  public string RestartScript { get; private set; }
+  public NightContext(bool enableSound, int previewMode, string version, string root) {
    sound = enableSound;
+   this.version = version;
+   this.root = root;
    previewOnly = previewMode != 0;
    if (previewOnly) {
     // Start after the message loop is running, with no resident timer or tray icon.
@@ -61,16 +93,102 @@ namespace Night2155 {
    menu.Items.Add("2155 を試写", null, delegate { ShowBroadcast(false, true); });
    menu.Items.Add("2200 を試写", null, delegate { ShowBroadcast(true, true); });
    menu.Items.Add(new ToolStripSeparator());
+   updateItem = new ToolStripMenuItem("更新を確認");
+   updateItem.Click += delegate {
+    if (downloadedVersion != null) Notify("保存済みの更新は、次回の起動時に反映します。");
+    else if (offeredVersion == null) BeginUpdate(null, true);
+    else ConfirmUpdate();
+   };
+   menu.Items.Add(updateItem);
    menu.Items.Add("常駐を終了", null, delegate { ExitThread(); });
    tray = new NotifyIcon { Icon = SystemIcons.Information, Text = "おやすみ放送局 v" + version, ContextMenuStrip = menu, Visible = true };
    tray.DoubleClick += delegate { ShowBroadcast(false, true); };
+   tray.BalloonTipClicked += delegate { ConfirmUpdate(); };
    timer = new System.Windows.Forms.Timer { Interval = 1000 };
-   timer.Tick += delegate { CheckTime(); };
+   timer.Tick += delegate { CheckTime(); CheckUpdateTask(); };
    timer.Start();
   }
   void CheckTime() {
    int due = schedule.TakeDue(DateTime.Now);
    if (due != 0) ShowBroadcast(due == 2200, false);
+  }
+  static bool ValidVersion(string value) {
+   return value != null && Regex.IsMatch(value, @"\A[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(-preview\.[1-9][0-9]{0,4})?\z");
+  }
+  string RunUpdater(string requestedVersion) {
+   if (!ValidVersion(version) || (requestedVersion != null && !ValidVersion(requestedVersion))) return null;
+   string operation = requestedVersion == null ? "Check" : "Install -TargetVersion " + requestedVersion;
+   ProcessStartInfo start = Program.PowerShell(Path.Combine(root, "Updater.ps1"),
+                                               "-Action " + operation + " -CurrentVersion " + version);
+   start.RedirectStandardOutput = true;
+   try {
+    using (Process child = Process.Start(start)) {
+     if (child == null) return null;
+     Task<string> output = child.StandardOutput.ReadToEndAsync();
+     if (!child.WaitForExit(40000)) { child.Kill(); return null; }
+     return child.ExitCode == 0 ? output.GetAwaiter().GetResult().Trim() : null;
+    }
+   } catch (System.ComponentModel.Win32Exception) { return null; }
+     catch (InvalidOperationException) { return null; }
+     catch (IOException) { return null; }
+  }
+  void BeginUpdate(string requestedVersion, bool manual) {
+   if (updateTask != null) return;
+   installingUpdate = requestedVersion != null;
+   manualCheck = manual;
+   updateItem.Enabled = false;
+   updateItem.Text = installingUpdate ? "更新をダウンロード中…" : "更新を確認中…";
+   updateTask = Task.Run(() => RunUpdater(requestedVersion));
+  }
+  void ConfirmUpdate() {
+   if (offeredVersion == null || updateTask != null) return;
+   if (windows.Count > 0) {
+    Notify("放送を閉じてから、通知領域の「更新する」を選んでください。");
+    return;
+   }
+   if (MessageBox.Show("v" + offeredVersion + " に更新しますか？", "おやすみ放送局の更新",
+                       MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+    BeginUpdate(offeredVersion, true);
+  }
+  void CheckUpdateTask() {
+   if (updateTask == null) {
+    if (downloadedVersion == null && DateTime.UtcNow >= nextUpdateCheck && windows.Count == 0) BeginUpdate(null, false);
+    return;
+   }
+   if (!updateTask.IsCompleted) return;
+   string result = updateTask.Status == TaskStatus.RanToCompletion ? updateTask.Result : null;
+   updateTask = null;
+   nextUpdateCheck = DateTime.UtcNow.AddMinutes(30);
+   updateItem.Enabled = true;
+   updateItem.Text = offeredVersion == null ? "更新を確認" : "v" + offeredVersion + " に更新する";
+   if (installingUpdate) {
+    if (!ValidVersion(result) || result != offeredVersion) {
+     Notify("更新を取得できませんでした。時間をおいて再試行してください。");
+     return;
+    }
+    string nextScript = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                      "OyasumiBroadcast", "versions", result, "2155.ps1");
+    if (windows.Count == 0 && DateTime.Now.TimeOfDay < new TimeSpan(21, 55, 0) && File.Exists(nextScript)) {
+     RestartScript = nextScript;
+     ExitThread();
+    } else {
+     downloadedVersion = result;
+     offeredVersion = null;
+     updateItem.Text = "更新は次回起動時に反映";
+     Notify("更新を保存しました。次回の起動時に反映します。");
+    }
+    return;
+   }
+   if (ValidVersion(result) && result != offeredVersion) {
+    offeredVersion = result;
+    updateItem.Text = "v" + result + " に更新する";
+    Notify("v" + result + " を利用できます。この通知をクリックして更新できます。");
+   } else if (manualCheck) {
+    Notify(result == null ? "更新を確認できませんでした。" : "現在のバージョンが最新です。");
+   }
+  }
+  void Notify(string message) {
+   tray.ShowBalloonTip(6000, "おやすみ放送局", message, ToolTipIcon.Info);
   }
   void Dismiss() {
    if (closing) return;
