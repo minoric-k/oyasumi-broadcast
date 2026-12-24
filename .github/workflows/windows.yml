@@ -6,6 +6,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      publish_private_preview:
+        description: Publish the tested build as a private GitHub prerelease
+        type: boolean
+        default: false
       verify_private_update:
         description: Verify download from the matching private GitHub release
         type: boolean
@@ -41,3 +45,32 @@ jobs:
           path: bin/*.zip
           if-no-files-found: error
           retention-days: 14
+  publish-preview:
+    if: inputs.publish_private_preview && github.event.repository.private && startsWith(github.ref, 'refs/heads/dev/')
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: private-preview-publication
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: oyasumi-broadcast-windows
+          path: release
+      - name: Publish the verified prerelease to the private repository
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $visibility = gh api "repos/$env:GITHUB_REPOSITORY" --jq .visibility
+          if ($LASTEXITCODE -ne 0 -or $visibility -ne 'private') { throw 'A private repository is required.' }
+          $packages = @(Get-ChildItem -Path release -Filter '*.zip' -File)
+          if ($packages.Count -ne 1 -or $packages[0].Name -cnotmatch '^Oyasumi-Broadcast-(\d+\.\d+\.\d+-preview\.[1-9]\d*)\.zip$') {
+              throw 'Expected exactly one numbered preview ZIP.'
+          }
+          $tag = "v$($Matches[1])"
+          gh release create $tag $packages[0].FullName --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Oyasumi Broadcast $tag" --notes 'Windows preview with automatic updates. Initial setup is described in README.txt.'
+          if ($LASTEXITCODE -ne 0) { throw 'Could not publish the prerelease.' }
