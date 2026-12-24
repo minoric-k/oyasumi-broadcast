@@ -1,7 +1,7 @@
-﻿おやすみ放送局 | Oyasumi Broadcast v0.3.0-dev
+﻿おやすみ放送局 | Oyasumi Broadcast v0.3.0-preview.1
 ==========================
 Windows 10/11、Windows PowerShell 5.1 用の試作ソースです。
-Windows実機での動作確認は未実施です。管理者権限、外部ライブラリ、通信は不要です。
+Windows実機での動作確認は未実施です。管理者権限と追加ライブラリは不要です。通信は自動更新を有効にした場合のみ行います。
 
 1. ZIPを全展開し、フォルダーを移動しない場所に置きます。
 2. Start.cmd をダブルクリックします。
@@ -34,6 +34,15 @@ Windows実機での動作確認は未実施です。管理者権限、外部ラ�
 コード編集: Night2155.cs が画面・時刻・動作、2155.ps1 が起動処理。
 元の番組の画像・音源は使っていません。キャラクターはコードで描画するオリジナルです。
 
-更新時: 旧版の常駐を終了してから新版を展開し、Start.cmd を起動してください。
-別フォルダーに移す場合は InstallStartup.cmd を新版から再実行してください。
+自動更新の初回設定
+1. 旧版を常駐終了し、このZIPを移動しない場所に展開します。
+2. GitHubで、このリポジトリだけを対象にした Contents: Read-only の fine-grained token を作成します。
+   https://github.com/settings/personal-access-tokens/new
+3. EnableUpdates.cmd を同じWindowsユーザーで開き、トークンを入力します。入力は画面に表示されません。
+4. Start.cmd を実行します。ログオン時に起動したい場合は、このフォルダーの InstallStartup.cmd も実行します。
+   以後は常駐の起動時に更新を確認し、より新しい版があれば自動で取得します。
+   オフラインや認証切れのときは、手元にある版が起動します。試写では通信しません。
+   DisableUpdates.cmd で自動更新を停止できます。取得済みの版は引き続き起動できます。
+   保存先は %LOCALAPPDATA%\OyasumiBroadcast です。
+   初回設定のフォルダーは、起動と自動起動の入口として残してください。
 版の履歴は CHANGELOG.md を参照。

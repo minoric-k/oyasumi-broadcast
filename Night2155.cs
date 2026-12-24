@@ -8,20 +8,20 @@ using System.Runtime.InteropServices;
 namespace Night2155 {
  public static class Program {
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-  public static void Run(bool sound, int previewMode) {
+  public static void Run(bool sound, int previewMode, string version) {
    if (previewMode != 0 && previewMode != 2155 && previewMode != 2200) throw new ArgumentOutOfRangeException("previewMode");
-   if (previewMode != 0) { RunContext(sound, previewMode); return; }
+   if (previewMode != 0) { RunContext(sound, previewMode, version); return; }
    bool created;
    using (Mutex mutex = new Mutex(true, "Local\\Night2155-v1", out created)) {
     if (!created) { MessageBox.Show("おやすみ放送局 はすでに起動しています。通知領域のアイコンから操作できます。", "おやすみ放送局"); return; }
-    RunContext(sound, 0);
+    RunContext(sound, 0, version);
    }
   }
-  static void RunContext(bool sound, int previewMode) {
+  static void RunContext(bool sound, int previewMode, string version) {
    try { SetProcessDPIAware(); } catch { }
    Application.EnableVisualStyles();
    Application.SetCompatibleTextRenderingDefault(false);
-   using (NightContext context = new NightContext(sound, previewMode)) Application.Run(context);
+   using (NightContext context = new NightContext(sound, previewMode, version)) Application.Run(context);
   }
  }
  public sealed class BroadcastSchedule {
@@ -47,7 +47,7 @@ namespace Night2155 {
   readonly System.Collections.Generic.List<Broadcast> windows = new System.Collections.Generic.List<Broadcast>();
   readonly BroadcastSchedule schedule = new BroadcastSchedule();
   bool closing = false;
-  public NightContext(bool enableSound, int previewMode) {
+  public NightContext(bool enableSound, int previewMode, string version) {
    sound = enableSound;
    previewOnly = previewMode != 0;
    if (previewOnly) {
@@ -62,7 +62,7 @@ namespace Night2155 {
    menu.Items.Add("2200 を試写", null, delegate { ShowBroadcast(true, true); });
    menu.Items.Add(new ToolStripSeparator());
    menu.Items.Add("常駐を終了", null, delegate { ExitThread(); });
-   tray = new NotifyIcon { Icon = SystemIcons.Information, Text = "おやすみ放送局 v0.3.0-dev", ContextMenuStrip = menu, Visible = true };
+   tray = new NotifyIcon { Icon = SystemIcons.Information, Text = "おやすみ放送局 v" + version, ContextMenuStrip = menu, Visible = true };
    tray.DoubleClick += delegate { ShowBroadcast(false, true); };
    timer = new System.Windows.Forms.Timer { Interval = 1000 };
    timer.Tick += delegate { CheckTime(); };

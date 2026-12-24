@@ -2,6 +2,7 @@
     [switch]$InstallStartup,
     [switch]$RemoveStartup,
     [switch]$Silent,
+    [switch]$SkipUpdate,
     [ValidateSet('2155','2200')][string]$Preview
 )
 $ErrorActionPreference = 'Stop'
@@ -27,13 +28,26 @@ try {
         Write-Host 'Startup shortcut removed. Exit the running app from its tray icon.'
         exit 0
     }
+    if (!$Preview -and !$SkipUpdate) {
+        try {
+            . (Join-Path $root 'Updater.ps1')
+            $appRoot = Resolve-OyasumiApp $root
+        } catch {
+            $appRoot = $root
+        }
+        if ($appRoot -ne $root) {
+            & (Join-Path $appRoot '2155.ps1') -Silent:$Silent -SkipUpdate
+            exit $LASTEXITCODE
+        }
+    }
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
     $source = Get-Content -LiteralPath (Join-Path $root 'Night2155.cs') -Raw -Encoding UTF8
     Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies 'System.Windows.Forms.dll','System.Drawing.dll','System.dll'
     $previewMode = 0
     if ($Preview) { $previewMode = [int]$Preview }
-    [Night2155.Program]::Run((-not $Silent.IsPresent), $previewMode)
+    $appVersion = (Get-Content -LiteralPath (Join-Path $root 'VERSION') -Raw).Trim()
+    [Night2155.Program]::Run((-not $Silent.IsPresent), $previewMode, $appVersion)
 } catch {
     $log = Join-Path $env:TEMP '2155-error.log'
     $_ | Out-String | Set-Content -LiteralPath $log -Encoding UTF8

@@ -2,13 +2,15 @@
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
 $version = (Get-Content VERSION -Raw).Trim()
-if ($version -notmatch '^\d+\.\d+(\.\d+)?(-dev)?$') { throw 'Invalid VERSION' }
+if ($version -notmatch '^\d+\.\d+(\.\d+)?(-dev|-preview\.[1-9]\d*)?$') { throw 'Invalid VERSION' }
 $files = @('2155.ps1','Night2155.cs','Start.cmd','Test-2155.cmd','Test-2200.cmd',
+           'Updater.ps1','EnableUpdates.cmd','DisableUpdates.cmd',
            'InstallStartup.cmd','RemoveStartup.cmd','README.txt','CHANGELOG.md','VERSION')
 foreach ($file in $files) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
 }
 [void][scriptblock]::Create((Get-Content 2155.ps1 -Raw -Encoding UTF8))
+[void][scriptblock]::Create((Get-Content Updater.ps1 -Raw -Encoding UTF8))
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $source = Get-Content Night2155.cs -Raw -Encoding UTF8
