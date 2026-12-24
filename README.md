@@ -6,7 +6,7 @@ Windows 10/11 の Windows PowerShell 5.1 を使用します。ZIPを展開し、
 
 ## 自動更新
 
-`v0.3.0-preview.1` 以降で、Windowsの標準ユーザーごとに `EnableUpdates.cmd` から設定できます。非公開リポジトリでは、専用の fine-grained token をリポジトリの `Contents: Read-only` 権限で作成します。トークンは Windows のユーザーごとに暗号化され、更新の照会とアセット取得に使われます。初回設定と停止の手順は [README.txt](README.txt) にあります。
+`v0.3.0-preview.2` 以降で、Windowsの標準ユーザーごとに `EnableUpdates.cmd` から設定できます。非公開リポジトリでは、専用の fine-grained token をリポジトリの `Contents: Read-only` 権限で作成します。トークンは Windows のユーザーごとに暗号化され、更新の照会とアセット取得に使われます。初回設定と停止の手順は [README.txt](README.txt) にあります。
 
 更新は `Start.cmd` またはログオン時の常駐起動で確認します。GitHub Releases から取得した ZIP のハッシュとバージョンを照合し、以前の版と別の場所に保存します。通信できない場合や検証に失敗した場合は取得済みの版で起動します。試写コマンドは展開した版を起動します。安定版へ移行した後は安定版の更新を受け取ります。
 

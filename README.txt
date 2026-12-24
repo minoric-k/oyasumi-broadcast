@@ -1,4 +1,4 @@
-﻿おやすみ放送局 | Oyasumi Broadcast v0.3.0-preview.1
+﻿おやすみ放送局 | Oyasumi Broadcast v0.3.0-preview.2
 ==========================
 Windows 10/11、Windows PowerShell 5.1 用の試作ソースです。
 Windows実機での動作確認は未実施です。管理者権限と追加ライブラリは不要です。通信は自動更新を有効にした場合のみ行います。

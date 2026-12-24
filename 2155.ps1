@@ -32,6 +32,7 @@ try {
         try {
             . (Join-Path $root 'Updater.ps1')
             $appRoot = Resolve-OyasumiApp $root
+            if ($appRoot -isnot [string] -or !$appRoot) { $appRoot = $root }
         } catch {
             $appRoot = $root
         }

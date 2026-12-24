@@ -68,7 +68,7 @@ function Save-OyasumiAsset($Client, [Security.SecureString]$Token, [long]$Id, [s
         }
         if (!$response.IsSuccessStatusCode) { throw "GitHub download returned HTTP $([int]$response.StatusCode)." }
         $stream = [IO.File]::Create($Path)
-        try { $response.Content.CopyToAsync($stream).GetAwaiter().GetResult() } finally { $stream.Dispose() }
+        try { [void]$response.Content.CopyToAsync($stream).GetAwaiter().GetResult() } finally { $stream.Dispose() }
     } finally { $response.Dispose() }
 }
 
@@ -100,7 +100,7 @@ function Install-OyasumiPackage($Client, [Security.SecureString]$Token, $Asset, 
     $contents = Join-Path $staging 'contents'
     New-Item -ItemType Directory -Path $staging | Out-Null
     try {
-        Save-OyasumiAsset $Client $Token $Asset.id $zipPath
+        [void](Save-OyasumiAsset $Client $Token $Asset.id $zipPath)
         if ((Get-Item -LiteralPath $zipPath).Length -ne $Asset.size -or
             (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash -ne $expected) {
             throw 'The release ZIP checksum does not match.'

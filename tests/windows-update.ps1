@@ -24,7 +24,9 @@ if ($Live) {
         ConvertFrom-SecureString $token | Set-Content -LiteralPath $credentialFile -Encoding ASCII
     } finally { $token.Dispose() }
     $app = Resolve-OyasumiApp $baseline $updateHome
-    if ($app -eq $baseline) { throw 'No update was downloaded from GitHub Releases' }
+    if ($app -isnot [string] -or !$app -or $app -eq $baseline) {
+        throw 'The live update did not return a path to the installed version.'
+    }
     if ((Get-Content -LiteralPath (Join-Path $app 'VERSION') -Raw).Trim() -cne $buildVersion) {
         throw 'Downloaded an unexpected version from GitHub Releases'
     }
@@ -57,6 +59,7 @@ function Get-OyasumiReleases($Client, $Token) {
 function Save-OyasumiAsset($Client, $Token, $Id, $Path) {
     $script:downloadCount++
     Copy-Item -LiteralPath $script:fixtureZip -Destination $Path
+    Write-Output 'This output must not reach the application launcher.'
 }
 
 $validDigest = $script:fixtureAsset.digest
