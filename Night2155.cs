@@ -51,14 +51,17 @@ namespace Night2155 {
   DateTime lastWarning = DateTime.MinValue, lastEnd = DateTime.MinValue;
   public int TakeDue(DateTime now, ScheduleSettings settings) {
    DateTime day = settings.BroadcastDay(now);
-   if (!settings.RunsOn(day.DayOfWeek) || now < day.AddMinutes(settings.WarningMinutes)) return 0;
-   if (now >= settings.EndAt(day)) {
-    if (lastEnd == day) return 0;
-    lastEnd = lastWarning = day;
+   DateTime warningAt = day.AddMinutes(settings.WarningMinutes);
+   DateTime endAt = settings.EndAt(day);
+   if (!settings.RunsOn(day.DayOfWeek) || now < warningAt) return 0;
+   if (now >= endAt) {
+    if (lastEnd == endAt) return 0;
+    lastEnd = endAt;
+    lastWarning = warningAt;
     return 2200;
    }
-   if (lastWarning != day) {
-    lastWarning = day;
+   if (lastWarning != warningAt) {
+    lastWarning = warningAt;
     return 2155;
    }
    return 0;

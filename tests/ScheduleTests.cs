@@ -34,6 +34,10 @@ public static class ScheduleTests {
   Expect(schedule, monday.AddHours(8), 2155, weekdays);
   Expect(schedule, monday.AddHours(8).AddMinutes(30), 2200, weekdays);
   Expect(schedule, monday.AddHours(9), 0, weekdays);
+  var revised = new Night2155.ScheduleSettings(62, 9 * 60, 9 * 60 + 30);
+  Expect(schedule, monday.AddHours(9), 2155, revised);
+  Expect(schedule, monday.AddHours(9).AddMinutes(30), 2200, revised);
+  Expect(schedule, monday.AddHours(10), 0, revised);
   Expect(schedule, monday.AddDays(1).AddHours(8), 2155, weekdays);
   Expect(schedule, monday.AddDays(5).AddHours(9), 0, weekdays);
   Expect(new Night2155.BroadcastSchedule(), monday.AddHours(9), 0, new Night2155.ScheduleSettings(0, 480, 510));
