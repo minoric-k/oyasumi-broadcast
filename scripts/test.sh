@@ -2,5 +2,5 @@
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p bin
-mcs -langversion:5 -r:System.Windows.Forms -r:System.Drawing -out:bin/ScheduleTests.exe Night2155.cs ScheduleSettings.cs ScheduleDialog.cs BroadcastQueue.cs tests/ScheduleTests.cs
+mcs -langversion:5 -r:System.Windows.Forms -r:System.Drawing -out:bin/ScheduleTests.exe Night2155.cs ScheduleSettings.cs ScheduleDialog.cs BroadcastQueue.cs MascotArt.cs tests/ScheduleTests.cs
 mono bin/ScheduleTests.exe

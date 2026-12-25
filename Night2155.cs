@@ -96,6 +96,7 @@ namespace Night2155 {
  }
  public sealed class NightContext : ApplicationContext {
   readonly NotifyIcon tray;
+  readonly Icon trayIcon;
   readonly System.Windows.Forms.Timer timer;
   readonly bool sound, previewOnly;
   readonly string version, root;
@@ -151,7 +152,8 @@ namespace Night2155 {
    };
    menu.Items.Add(updateItem);
    menu.Items.Add("常駐を終了", null, delegate { ExitThread(); });
-   tray = new NotifyIcon { Icon = SystemIcons.Information, Text = "おやすみ放送局 v" + version, ContextMenuStrip = menu, Visible = true };
+   trayIcon = MascotArt.LoadIcon(root);
+   tray = new NotifyIcon { Icon = trayIcon, Text = "おやすみ放送局 v" + version, ContextMenuStrip = menu, Visible = true };
    tray.DoubleClick += delegate { ShowPreview(0, BroadcastKind.Advance); };
    tray.BalloonTipClicked += delegate { ConfirmUpdate(); };
    timer = new System.Windows.Forms.Timer { Interval = 1000 };
@@ -163,7 +165,7 @@ namespace Night2155 {
    queue.Collect(DateTime.Now, settings);
    PendingBroadcast next = windows.Count == 0 ? queue.TakeNext() : queue.TakeEscalation(activeBroadcast);
    if (next != null) {
-    ShowBroadcast(next.Slot, next.Kind, false, next.Settings, next.EndAt);
+    ShowBroadcast(next.Slot, next.Kind, false, settings[next.Slot], next.EndAt);
     activeBroadcast = next;
    }
   }
@@ -184,7 +186,7 @@ namespace Night2155 {
    editingSettings = true;
    try {
     using (var dialog = new ScheduleDialog(settings, ScheduleStore.UserPath, settingsLoadFailed, launchAtSignIn,
-                                            startupRegistrationFailed, configureStartup)) {
+                                            startupRegistrationFailed, configureStartup, trayIcon)) {
      if (dialog.ShowDialog() == DialogResult.OK) {
       settings = dialog.SavedSettings;
       launchAtSignIn = dialog.LaunchAtSignIn;
@@ -302,7 +304,12 @@ namespace Night2155 {
    if (sound) { try { if (kind == BroadcastKind.End) System.Media.SystemSounds.Asterisk.Play(); else System.Media.SystemSounds.Exclamation.Play(); } catch { } }
   }
   protected override void ExitThreadCore() {
-   timer.Stop(); CloseWindows(); if (tray != null) { tray.Visible = false; tray.Dispose(); } timer.Dispose(); base.ExitThreadCore();
+   timer.Stop();
+   CloseWindows();
+   if (tray != null) { tray.Visible = false; tray.Dispose(); }
+   if (trayIcon != null) trayIcon.Dispose();
+   timer.Dispose();
+   base.ExitThreadCore();
   }
  }
  public sealed class Broadcast : Form {
@@ -315,9 +322,14 @@ namespace Night2155 {
   readonly DateTime endAt;
   readonly string broadcastTime;
   readonly string broadcastLabel;
+  readonly MascotCharacter character;
+  readonly BroadcastKind kind;
+  readonly Color accent;
   readonly Color background, foreground, secondary;
   public bool IsPrimary { get; private set; }
   public Broadcast(Screen screen, int slot, BroadcastKind kind, bool isPreview, ScheduleSettings settings, DateTime endAt, Action dismissAll) {
+   this.kind = kind;
+   character = settings.Character;
    end = kind == BroadcastKind.End;
    overdue = kind == BroadcastKind.Overdue;
    preview = isPreview; dismiss = dismissAll; IsPrimary = screen.Primary;
@@ -325,19 +337,21 @@ namespace Night2155 {
    int minutes = overdue ? (settings.EndMinutes + settings.OverdueDelay) % 1440 :
     (end ? settings.EndMinutes : settings.WarningMinutes);
    broadcastTime = ScheduleSettings.FormatTime(minutes);
-   broadcastLabel = "放送 " + (slot + 1) + (overdue ? "  /  警告" :
-    (end ? "  /  終了放送" : "  /  予告放送"));
-   background = C(overdue ? "#FFDD77" : (end ? "#172440" : "#F7E9CF"));
-   foreground = C(overdue ? "#722722" : (end ? "#F7EAC9" : "#594634"));
-   secondary = C(overdue ? "#843628" : (end ? "#B6C5E0" : "#89735E"));
+   broadcastLabel = "放送 " + (slot + 1) + (overdue ? "　/　警告" :
+    (end ? "　/　終了" : "　/　予告"));
+   background = overdue ? C("#FFE4A0") : (end ? MascotArt.Ink : MascotArt.Cream);
+   foreground = C(overdue ? "#722722" : (end ? "#FFF7E8" : "#1E304D"));
+   secondary = C(overdue ? "#78382D" : (end ? "#C0D2EA" : "#426487"));
+   accent = C(overdue ? "#9E3935" : (end ? "#35557B" : "#355B86"));
    Text = overdue ? "Overdue" : (end ? "2200" : "2155");
    FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual;
    AutoScaleMode = AutoScaleMode.None; Bounds = screen.Bounds; TopMost = true; ShowInTaskbar = false;
    BackColor = background; DoubleBuffered = true; KeyPreview = true;
    button = new Button(); button.Text = overdue ? "はーい、セーブする" : (end ? "おやすみなさい" : "はーい！");
    button.FlatStyle = FlatStyle.Flat; button.FlatAppearance.BorderSize = 0;
-   button.BackColor = C(overdue ? "#A73430" : (end ? "#435574" : "#D8BD92"));
-   button.ForeColor = overdue ? Color.White : foreground;
+   button.BackColor = accent;
+   button.ForeColor = Color.White;
+   button.FlatAppearance.MouseOverBackColor = C(overdue ? "#8A302C" : "#2B496B");
    button.Cursor = Cursors.Hand; button.Click += delegate { dismiss(); }; Controls.Add(button);
    KeyDown += delegate(object sender, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) { e.Handled = true; dismiss(); } };
    FormClosed += delegate { if (animation != null) animation.Dispose(); dismiss(); };
@@ -357,71 +371,83 @@ namespace Night2155 {
    button.Font = buttonFont; if (old != null) old.Dispose();
   }
   static Color C(string hex) { return ColorTranslator.FromHtml(hex); }
-  static void Fill(Graphics g, string hex, float x,float y,float w,float h) { using(SolidBrush b = new SolidBrush(C(hex))) g.FillEllipse(b,x,y,w,h); }
-  static void Shape(Graphics g, string hex, params PointF[] p) { using(SolidBrush b = new SolidBrush(C(hex))) g.FillPolygon(b,p); }
-  static void Line(Graphics g, string hex, float weight, params PointF[] p) { using(Pen pen = new Pen(C(hex),weight)) { pen.StartCap=LineCap.Round; pen.EndCap=LineCap.Round; pen.LineJoin=LineJoin.Round; g.DrawLines(pen,p); } }
-  static PointF P(float x,float y) { return new PointF(x,y); }
-  static void CenterText(Graphics g, string text, Color color, float px, float y, bool bold, string family) {
-   using(Font f = new Font(family,px,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel))
-   using(SolidBrush b = new SolidBrush(color))
-   using(StringFormat fmt = new StringFormat { Alignment=StringAlignment.Center, LineAlignment=StringAlignment.Center })
-    g.DrawString(text,f,b,new RectangleF(0,y-Math.Max(38,px*0.8f),960,Math.Max(76,px*1.6f)),fmt);
+  static void Fill(Graphics g, Color color, float x, float y, float width, float height) {
+   using (var brush = new SolidBrush(color)) g.FillEllipse(brush, x, y, width, height);
+  }
+  static void Pill(Graphics g, Color color, float x, float y, float width, float height) {
+   using (var brush = new SolidBrush(color)) g.FillRectangle(brush, x+height/2, y, width-height, height);
+   Fill(g,color,x,y,height,height);
+   Fill(g,color,x+width-height,y,height,height);
+  }
+  static void CenterText(Graphics g, string text, Color color, float px, float y, bool bold,
+                         string family, float x = 0, float width = 960) {
+   using (var font = new Font(family, px, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel))
+   using (var brush = new SolidBrush(color))
+   using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+    g.DrawString(text, font, brush, new RectangleF(x, y - px, width, px*2), format);
+  }
+  static void Cloud(Graphics g, float x, float y, float size, Color color) {
+   Fill(g,color,x,y+15*size,67*size,30*size);
+   Fill(g,color,x+13*size,y+2*size,31*size,35*size);
+   Fill(g,color,x+34*size,y,33*size,39*size);
+   Fill(g,color,x+47*size,y+15*size,29*size,28*size);
+  }
+  void DrawBackdrop(Graphics g) {
+   if (end) {
+    Color gold = C("#F9CF78");
+    Fill(g,gold,807,45,59,59);
+    Fill(g,background,827,34,57,59);
+    Point[] stars = { new Point(62,112), new Point(159,181), new Point(758,155),
+                      new Point(218,104), new Point(884,194), new Point(69,306), new Point(837,294) };
+    using (var pen = new Pen(gold, 2)) {
+     foreach (Point star in stars) {
+      g.DrawLine(pen,star.X-4,star.Y,star.X+4,star.Y);
+      g.DrawLine(pen,star.X,star.Y-4,star.X,star.Y+4);
+     }
+    }
+   } else if (overdue) {
+    using (var brush = new SolidBrush(accent)) {
+     g.FillRectangle(brush,0,0,960,8);
+     g.FillRectangle(brush,0,532,960,8);
+    }
+    Fill(g,C("#F8CC73"),76,158,145,145);
+    Fill(g,C("#F8CC73"),753,153,145,145);
+    Fill(g,accent,805,64,35,35);
+    CenterText(g,"!",Color.White,22,82,true,"Segoe UI",805,35);
+   } else {
+    Cloud(g,76,109,1.52f,C("#DDE9F4"));
+    Cloud(g,760,150,1.34f,C("#D3E3F3"));
+    Cloud(g,134,264,0.88f,C("#E8EFF6"));
+    Fill(g,C("#F2CB7B"),815,55,35,35);
+   }
   }
   protected override void OnPaint(PaintEventArgs e) {
-   base.OnPaint(e); Graphics g=e.Graphics; g.SmoothingMode=SmoothingMode.AntiAlias; g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-   float s=ScaleFactor; g.TranslateTransform((ClientSize.Width-960*s)/2,(ClientSize.Height-540*s)/2); g.ScaleTransform(s,s);
-   double elapsed=(DateTime.Now-opened).TotalSeconds;
-   if(overdue) {
-    using (SolidBrush stripe = new SolidBrush(C("#A73430"))) {
-     g.FillRectangle(stripe,0,0,960,10); g.FillRectangle(stripe,0,530,960,10);
-    }
-    Fill(g,"#FFBE58",356,145,248,210);
-    Fill(g,"#FFE7A0",375,157,210,184);
-    Fill(g,"#A73430",807,37,57,57);
-    Line(g,"#FFF5DD",4,P(835,51),P(835,68)); Fill(g,"#FFF5DD",832,75,6,6);
-   } else if(end) {
-    float[,] stars={{60,65},{175,210},{826,108},{743,285},{284,125},{890,310},{100,365},{668,62},{775,396},{234,365}};
-    for(int i=0;i<stars.GetLength(0);i++) { float x=stars[i,0],y=stars[i,1]; float r=3+(float)(1.3*Math.Sin(elapsed*2+i)); Fill(g,"#F6E4AF",x-r,y-r,2*r,2*r); }
-    Fill(g,"#F5D68B",808,33,69,69); Fill(g,"#172440",832,22,65,65);
-   } else { Fill(g,"#EACB93",360,142,240,210); Fill(g,"#F3DCB3",381,157,198,182); }
-   CenterText(g,broadcastTime,foreground,76,72,true,"Segoe UI");
-   CenterText(g,broadcastLabel,secondary,17,125,false,"Yu Gothic UI");
-   float bob=end?0:(float)((overdue?2:4)*Math.Sin(elapsed*(overdue?4:2)));
-   GraphicsState state=g.Save(); g.TranslateTransform(0,bob);
-   Fill(g,overdue?"#E59B4A":(end?"#435574":"#D8BD92"),385,306,190,25);
-   // Original sleepy-cat character, drawn in vector shapes.
-   Shape(g,"#BA8865",P(398,230),P(389,162),P(449,197));
-   Shape(g,"#BA8865",P(562,230),P(571,162),P(511,197));
-   Shape(g,"#E6A9A0",P(406,203),P(402,178),P(430,200));
-   Shape(g,"#E6A9A0",P(554,203),P(558,178),P(530,200));
-   Fill(g,"#BA8865",393,185,174,139); Fill(g,"#FFF4DF",412,202,136,110);
-   Fill(g,overdue?"#EE9A82":"#E8B4A5",426,255,19,9); Fill(g,overdue?"#EE9A82":"#E8B4A5",515,255,19,9);
-   if(overdue) {
-    Line(g,"#752E29",4,P(440,229),P(459,236));
-    Line(g,"#752E29",4,P(501,236),P(520,229));
-    Fill(g,"#752E29",448,240,9,12); Fill(g,"#752E29",503,240,9,12);
-    Fill(g,"#752E29",475,256,10,7);
-    Line(g,"#752E29",3,P(469,275),P(475,270),P(480,273),P(485,270),P(491,275));
-    // Small expressive marks echo the warning colors without flashing.
-    Line(g,"#B94832",4,P(565,178),P(576,170));
-    Line(g,"#B94832",4,P(568,191),P(584,189));
-   } else {
-    bool blink=end||(elapsed%4.3>4.05);
-    if(blink) { Line(g,"#533F32",4,P(437,242),P(449,249),P(461,242)); Line(g,"#533F32",4,P(499,242),P(511,249),P(523,242)); }
-    else { Fill(g,"#533F32",444,234,10,13); Fill(g,"#533F32",506,234,10,13); }
-    Fill(g,"#533F32",475,256,10,7); Line(g,"#533F32",3,P(470,267),P(480,272),P(490,267));
-   }
-   if(end) CenterText(g,"z z z",C("#B6C5E0"),23,174,true,"Segoe UI");
-   g.Restore(state);
+   base.OnPaint(e);
+   Graphics g = e.Graphics;
+   g.SmoothingMode = SmoothingMode.AntiAlias;
+   g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+   float scale = ScaleFactor;
+   g.TranslateTransform((ClientSize.Width-960*scale)/2,(ClientSize.Height-540*scale)/2);
+   g.ScaleTransform(scale,scale);
+
+   DrawBackdrop(g);
+   Pill(g,accent,393,24,174,32);
+   CenterText(g,broadcastLabel,Color.White,16,40,true,"Yu Gothic UI",393,174);
+   CenterText(g,broadcastTime,foreground,65,100,true,"Segoe UI");
+   float bob = end ? 0 : (float)(3 * Math.Sin((DateTime.Now-opened).TotalSeconds * (overdue ? 3 : 2)));
+   MascotArt.Draw(g,new RectangleF(292,135+bob,376,214),character,kind);
+
    int minutes = Math.Max(1, (int)Math.Ceiling((endAt - DateTime.Now).TotalMinutes));
    string remaining = minutes < 60 ? minutes + "分" : (minutes / 60) + "時間 " + (minutes % 60) + "分";
    string message = overdue ? "おしまいの時間、すぎてるよ！" :
     (end ? "今日はもうおしまい。" : "終了まであと " + remaining);
-   CenterText(g,message,foreground,43,370,true,"Yu Gothic UI");
    string detail = overdue ? "まだやってるの？ セーブして、そろそろおしまいにしよう。" :
     (end ? "また明日。おやすみなさい。" : "セーブして、終わる準備をしよう。");
-   CenterText(g,detail,secondary,23,419,false,"Yu Gothic UI");
-   CenterText(g,preview?"試写モード  /  Esc で閉じる":(end||overdue?"確認ボタンまたは Esc で閉じる":"20秒で閉じます  /  Esc でも閉じられます"),secondary,12,524,false,"Yu Gothic UI");
+   CenterText(g,message,foreground,39,384,true,"Yu Gothic UI");
+   CenterText(g,detail,secondary,21,425,false,"Yu Gothic UI");
+   CenterText(g,preview ? "試写モード  /  Esc で閉じる" :
+    (end||overdue ? "確認ボタンまたは Esc で閉じる" : "20秒で閉じます  /  Esc でも閉じられます"),
+    secondary,12,520,false,"Yu Gothic UI");
   }
  }
 }

@@ -35,7 +35,7 @@ namespace Night2155
 
         public void Collect(DateTime now, ScheduleSettings[] settings)
         {
-            pending.RemoveAll(item => !item.Settings.Matches(settings[item.Slot]) ||
+            pending.RemoveAll(item => !item.Settings.SameTiming(settings[item.Slot]) ||
                 now >= item.Settings.AvailableUntil(item.Day, item.Kind));
             for (int slot = 0; slot < schedules.Length; slot++)
             {

@@ -78,8 +78,8 @@ public static class ScheduleTests {
        migrated[1].Days != 0 || migrated[2].Days != 0)
     throw new System.Exception("The previous profile was not carried over into the first schedule");
 
-   migrated[1] = new Night2155.ScheduleSettings(16, 1439, 0, true, 25);
-   migrated[2] = new Night2155.ScheduleSettings(4, 510, 540);
+   migrated[1] = new Night2155.ScheduleSettings(16, 1439, 0, true, 25, Night2155.MascotCharacter.Cat);
+   migrated[2] = new Night2155.ScheduleSettings(4, 510, 540, false, 15, Night2155.MascotCharacter.Chick);
    const string previousSlot = "days=62\nwarning=21:30\nend=22:00\n";
    System.IO.File.WriteAllText(path, previousSlot + previousSlot + previousSlot);
    var oldThree = Night2155.ScheduleStore.Load(path);
@@ -87,6 +87,12 @@ public static class ScheduleTests {
     if (slot.Days != 62 || slot.WarningMinutes != 1290 || slot.EndMinutes != 1320 ||
         slot.OverdueEnabled || slot.OverdueDelay != 15)
      throw new System.Exception("The previous 3-slot configuration was not preserved");
+   const string previousWithOverdue = "days=16\nwarning=23:55\nend=00:00\noverdueEnabled=1\noverdueDelay=25\n";
+   System.IO.File.WriteAllText(path, previousWithOverdue + previousWithOverdue + previousWithOverdue);
+   foreach (var slot in Night2155.ScheduleStore.Load(path))
+    if (slot.Days != 16 || slot.WarningMinutes != 1435 || slot.EndMinutes != 0 ||
+        !slot.OverdueEnabled || slot.OverdueDelay != 25 || slot.Character != Night2155.MascotCharacter.Bear)
+     throw new System.Exception("The previous configuration must retain its warning and default to the bear");
    Night2155.ScheduleStore.Save(path, migrated);
    migrated[0] = new Night2155.ScheduleSettings(0, 720, 780);
    Night2155.ScheduleStore.Save(path, migrated);

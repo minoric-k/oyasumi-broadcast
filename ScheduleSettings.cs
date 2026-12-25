@@ -16,11 +16,12 @@ namespace Night2155
         public int EndMinutes { get; private set; }
         public bool OverdueEnabled { get; private set; }
         public int OverdueDelay { get; private set; }
+        public MascotCharacter Character { get; private set; }
         public bool EndsNextDay { get { return EndMinutes < WarningMinutes; } }
         public int LeadMinutes { get { return (EndMinutes - WarningMinutes + 1440) % 1440; } }
 
         public ScheduleSettings(int days, int warningMinutes, int endMinutes,
-            bool overdueEnabled = false, int overdueDelay = DefaultOverdueDelay)
+            bool overdueEnabled = false, int overdueDelay = DefaultOverdueDelay, MascotCharacter character = MascotCharacter.Bear)
         {
             if (days < 0 || days > AllDays)
                 throw new ArgumentOutOfRangeException("days");
@@ -30,12 +31,15 @@ namespace Night2155
                 throw new ArgumentOutOfRangeException("endMinutes");
             if (overdueDelay < 1 || overdueDelay > MaxOverdueDelay)
                 throw new ArgumentOutOfRangeException("overdueDelay");
+            if (!Enum.IsDefined(typeof(MascotCharacter), character))
+                throw new ArgumentOutOfRangeException("character");
 
             Days = days;
             WarningMinutes = warningMinutes;
             EndMinutes = endMinutes;
             OverdueEnabled = overdueEnabled;
             OverdueDelay = overdueDelay;
+            Character = character;
         }
 
         public static ScheduleSettings[] Defaults()
@@ -45,6 +49,11 @@ namespace Night2155
         }
 
         public bool Matches(ScheduleSettings other)
+        {
+            return SameTiming(other) && Character == other.Character;
+        }
+
+        internal bool SameTiming(ScheduleSettings other)
         {
             return Days == other.Days && WarningMinutes == other.WarningMinutes && EndMinutes == other.EndMinutes &&
                 OverdueEnabled == other.OverdueEnabled && OverdueDelay == other.OverdueDelay;
@@ -111,21 +120,20 @@ namespace Night2155
                 catch (DirectoryNotFoundException) { return settings; }
                 if (lines.Length != 3)
                     throw new FormatException("Invalid legacy schedule settings.");
-                settings[0] = ReadSlot(lines, 0, false);
+                settings[0] = ReadSlot(lines, 0, 3);
                 return settings;
             }
             catch (DirectoryNotFoundException) { return settings; }
 
-            bool hasOverdueSettings = lines.Length == settings.Length * 5;
-            int stride = hasOverdueSettings ? 5 : 3;
-            if (lines.Length != settings.Length * stride)
+            int stride = lines.Length / settings.Length;
+            if (lines.Length != settings.Length * stride || (stride != 3 && stride != 5 && stride != 6))
                 throw new FormatException("Invalid schedule settings.");
             for (int slot = 0; slot < settings.Length; slot++)
-                settings[slot] = ReadSlot(lines, slot * stride, hasOverdueSettings);
+                settings[slot] = ReadSlot(lines, slot * stride, stride);
             return settings;
         }
 
-        private static ScheduleSettings ReadSlot(string[] lines, int offset, bool hasOverdueSettings)
+        private static ScheduleSettings ReadSlot(string[] lines, int offset, int stride)
         {
             int days;
             TimeSpan warning;
@@ -136,10 +144,15 @@ namespace Night2155
                 throw new FormatException("Invalid schedule settings.");
             int enabled = 0;
             int delay = ScheduleSettings.DefaultOverdueDelay;
-            if (hasOverdueSettings && (!ReadNumber(lines[offset + 3], "overdueEnabled=", out enabled) ||
+            if (stride >= 5 && (!ReadNumber(lines[offset + 3], "overdueEnabled=", out enabled) ||
                 (enabled != 0 && enabled != 1) || !ReadNumber(lines[offset + 4], "overdueDelay=", out delay)))
                 throw new FormatException("Invalid overdue settings.");
-            return new ScheduleSettings(days, (int)warning.TotalMinutes, (int)end.TotalMinutes, enabled == 1, delay);
+            MascotCharacter character = MascotCharacter.Bear;
+            if (stride >= 6 && (!lines[offset + 5].StartsWith("character=", StringComparison.Ordinal) ||
+                !Enum.TryParse(lines[offset + 5].Substring(10), out character) ||
+                !Enum.IsDefined(typeof(MascotCharacter), character)))
+                throw new FormatException("Invalid mascot character.");
+            return new ScheduleSettings(days, (int)warning.TotalMinutes, (int)end.TotalMinutes, enabled == 1, delay, character);
         }
 
         private static bool ReadNumber(string line, string key, out int number)
@@ -172,6 +185,7 @@ namespace Night2155
                     lines.Add("end=" + ScheduleSettings.FormatTime(slot.EndMinutes));
                     lines.Add("overdueEnabled=" + (slot.OverdueEnabled ? "1" : "0"));
                     lines.Add("overdueDelay=" + slot.OverdueDelay.ToString(CultureInfo.InvariantCulture));
+                    lines.Add("character=" + slot.Character);
                 }
                 File.WriteAllLines(temporary, lines.ToArray());
                 if (File.Exists(path))

@@ -5,6 +5,12 @@ $version = (Get-Content (Join-Path $repo 'VERSION') -Raw).Trim()
 $archive = Join-Path $repo "bin/Oyasumi-Broadcast-$version.zip"
 $testRoot = Join-Path $env:RUNNER_TEMP "Oyasumi Broadcast $([guid]::NewGuid())"
 Expand-Archive -LiteralPath $archive -DestinationPath $testRoot
+Add-Type -AssemblyName System.Drawing
+$iconPath = Join-Path $testRoot 'OyasumiBear.ico'
+$bearIcon = New-Object System.Drawing.Icon -ArgumentList $iconPath
+try {
+    if ($bearIcon.Width -le 0) { throw 'Invalid packaged mascot icon' }
+} finally { $bearIcon.Dispose() }
 $app = Join-Path $testRoot '2155.ps1'
 $powershell = Join-Path $PSHOME 'powershell.exe'
 $appArgs = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $app + '"'))
@@ -30,7 +36,8 @@ try {
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($shortcutPath)
     if ($shortcut.TargetPath -ne $powershell -or $shortcut.WorkingDirectory -ne $testRoot -or
-        !$shortcut.Arguments.EndsWith(('-File "' + $app + '"'))) {
+        !$shortcut.Arguments.EndsWith(('-File "' + $app + '"')) -or
+        $shortcut.IconLocation -ne "$iconPath,0") {
         throw 'Startup shortcut does not launch the packaged script'
     }
 } finally {

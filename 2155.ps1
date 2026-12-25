@@ -26,6 +26,8 @@ function Set-UserStartup([bool]$Enabled) {
         $shortcut.TargetPath = Join-Path $PSHOME 'powershell.exe'
         $shortcut.Arguments = '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $root '2155.ps1') + '"'
         $shortcut.WorkingDirectory = $root
+        $iconPath = Join-Path $root 'OyasumiBear.ico'
+        if (Test-Path -LiteralPath $iconPath -PathType Leaf) { $shortcut.IconLocation = "$iconPath,0" }
         $shortcut.WindowStyle = 7
         $shortcut.Save()
         if (Test-Path -LiteralPath $startupDisabled) { Remove-Item -LiteralPath $startupDisabled -ErrorAction Stop }
@@ -72,7 +74,7 @@ try {
     }
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
-    $sources = @('Night2155.cs','ScheduleSettings.cs','ScheduleDialog.cs','BroadcastQueue.cs') | ForEach-Object { Join-Path $root $_ }
+    $sources = @('Night2155.cs','ScheduleSettings.cs','ScheduleDialog.cs','BroadcastQueue.cs','MascotArt.cs') | ForEach-Object { Join-Path $root $_ }
     Add-Type -Path $sources -ReferencedAssemblies 'System.Windows.Forms.dll','System.Drawing.dll','System.dll'
     $previewMode = 0
     if ($Preview -eq 'Overdue') { $previewMode = 3 }

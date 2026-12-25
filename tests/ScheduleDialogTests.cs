@@ -42,7 +42,11 @@ public static class ScheduleDialogTests
                     Weekdays(tabs.TabPages[2]).Any(day => day.Checked))
                     throw new Exception("Incorrect schedule or startup defaults");
 
+                for (int slot = 0; slot < tabs.TabPages.Count; slot++)
+                    if (Children(tabs.TabPages[slot]).OfType<ComboBox>().Single().SelectedItem.ToString() != "くまさん")
+                        throw new Exception("All three broadcasts should select the bear by default");
                 tabs.SelectedIndex = 1;
+                Children(tabs.TabPages[1]).OfType<ComboBox>().Single().SelectedItem = "ねこさん";
                 var days = Weekdays(tabs.TabPages[1]).ToArray();
                 var clocks = Children(tabs.TabPages[1]).OfType<DateTimePicker>().ToArray();
                 days.Single(day => day.Text == "金曜").Checked = true;
@@ -61,6 +65,7 @@ public static class ScheduleDialogTests
                 delay.Value = 25;
 
                 tabs.SelectedIndex = 2;
+                Children(tabs.TabPages[2]).OfType<ComboBox>().Single().SelectedItem = "ひよこさん";
                 Weekdays(tabs.TabPages[2]).Single(day => day.Text == "日曜").Checked = true;
                 startup.Checked = false;
                 save.PerformClick();
@@ -68,6 +73,7 @@ public static class ScheduleDialogTests
                 if (dialog.DialogResult != DialogResult.OK || !stored[0].Matches(Night2155.ScheduleSettings.Default) ||
                     stored[1].Days != (1 << (int)DayOfWeek.Friday) || stored[1].WarningMinutes != 1435 ||
                     stored[1].EndMinutes != 10 || !stored[1].OverdueEnabled || stored[1].OverdueDelay != 25 ||
+                    stored[1].Character != Night2155.MascotCharacter.Cat || stored[2].Character != Night2155.MascotCharacter.Chick ||
                     stored[2].Days != 1 || stored[2].OverdueEnabled ||
                     dialog.LaunchAtSignIn || !startupChanges.SequenceEqual(new[] { false }))
                     throw new Exception("The settings window did not save the three independent schedules and startup choice");
@@ -85,7 +91,9 @@ public static class ScheduleDialogTests
                 if (selected.Text != "金曜" || clocks[0].Value.TimeOfDay.TotalMinutes != 1435 ||
                     clocks[1].Value.TimeOfDay.TotalMinutes != 10 || startup.Checked ||
                     !Children(tabs.TabPages[1]).OfType<CheckBox>().Single(box => box.Name == "OverdueEnabled").Checked ||
-                    Children(tabs.TabPages[1]).OfType<NumericUpDown>().Single().Value != 25)
+                    Children(tabs.TabPages[1]).OfType<NumericUpDown>().Single().Value != 25 ||
+                    Children(tabs.TabPages[1]).OfType<ComboBox>().Single().SelectedItem.ToString() != "ねこさん" ||
+                    Children(tabs.TabPages[2]).OfType<ComboBox>().Single().SelectedItem.ToString() != "ひよこさん")
                     throw new Exception("The settings window did not reload the saved values");
                 startup.Checked = true;
                 Children(reopened).OfType<Button>().Single(button => button.Text == "保存").PerformClick();
@@ -97,6 +105,6 @@ public static class ScheduleDialogTests
         {
             if (Directory.Exists(directory)) Directory.Delete(directory, true);
         }
-        Console.WriteLine("Schedule dialog saved three slots and toggled startup off and on.");
+        Console.WriteLine("Schedule dialog saved independent mascots and schedules and toggled startup off and on.");
     }
 }

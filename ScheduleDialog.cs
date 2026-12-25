@@ -19,14 +19,15 @@ namespace Night2155
         public bool StartupRegistrationFailed { get; private set; }
 
         public ScheduleDialog(ScheduleSettings[] settings, string path, bool loadFailed, bool launchAtSignIn,
-            bool retryStartup, Action<bool> configureStartup)
+            bool retryStartup, Action<bool> configureStartup, Icon appIcon = null)
         {
             this.path = path;
             this.configureStartup = configureStartup;
             this.retryStartup = retryStartup;
             LaunchAtSignIn = launchAtSignIn;
             StartupRegistrationFailed = retryStartup;
-            Text = "おやすみ放送局の設定";
+            Text = "おやすみ放送局";
+            Icon = appIcon;
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -36,14 +37,28 @@ namespace Night2155
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
             Padding = new Padding(16);
             Font = SystemFonts.MessageBoxFont;
+            BackColor = MascotArt.Cream;
+            ForeColor = MascotArt.Ink;
 
             var content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, AutoSize = true };
             Controls.Add(content);
-            tabs = new TabControl { Size = new Size(510, 245), Margin = new Padding(0, 0, 0, 12) };
-            save = new Button { Text = "保存", AutoSize = true };
+            var titleFont = new Font(Font.FontFamily, 15f, FontStyle.Bold);
+            var title = new Label { Text = "放送の設定", Font = titleFont, AutoSize = true, Margin = new Padding(0, 0, 0, 12) };
+            title.Disposed += delegate { titleFont.Dispose(); };
+            content.Controls.Add(title);
+            tabs = new TabControl {
+                Size = new Size(640, 275), Margin = new Padding(0, 0, 0, 12),
+                DrawMode = TabDrawMode.OwnerDrawFixed, SizeMode = TabSizeMode.Fixed, ItemSize = new Size(162, 34)
+            };
+            tabs.DrawItem += DrawTab;
+            save = new Button {
+                Text = "保存", Size = new Size(104, 32), FlatStyle = FlatStyle.Flat,
+                BackColor = MascotArt.Blue, ForeColor = Color.White
+            };
+            save.FlatAppearance.BorderSize = 0;
             for (int slot = 0; slot < editors.Length; slot++)
             {
-                var page = new TabPage("放送 " + (slot + 1));
+                var page = new TabPage("放送 " + (slot + 1)) { BackColor = MascotArt.Cream };
                 var editor = new ScheduleEditor(settings[slot]);
                 editors[slot] = editor;
                 editor.Changed += RefreshTabs;
@@ -71,6 +86,19 @@ namespace Night2155
             CancelButton = cancel;
             save.Click += delegate { SaveSettings(); };
             RefreshTabs();
+        }
+
+        private void DrawTab(object sender, DrawItemEventArgs e)
+        {
+            bool selected = e.Index == tabs.SelectedIndex;
+            Rectangle bounds = e.Bounds;
+            bounds.Width -= 2;
+            using (var brush = new SolidBrush(selected ? MascotArt.Blue : MascotArt.Sky))
+                e.Graphics.FillRectangle(brush, bounds);
+            TextRenderer.DrawText(e.Graphics, tabs.TabPages[e.Index].Text, Font, bounds,
+                selected ? Color.White : MascotArt.Ink,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            e.DrawFocusRectangle();
         }
 
         private void RefreshTabs()
@@ -125,6 +153,8 @@ namespace Night2155
             private readonly DateTimePicker endClock;
             private readonly CheckBox overdue;
             private readonly NumericUpDown overdueDelay;
+            private readonly ComboBox character;
+            private readonly MascotPreview preview;
             private readonly Label status;
             public event Action Changed;
 
@@ -136,10 +166,32 @@ namespace Night2155
             public ScheduleEditor(ScheduleSettings settings)
             {
                 Dock = DockStyle.Fill;
+                var columns = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(8) };
+                columns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 69));
+                columns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 31));
+                Controls.Add(columns);
                 var content = new TableLayoutPanel {
-                    Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(8), AutoSize = true
+                    Dock = DockStyle.Fill, ColumnCount = 1, AutoSize = true
                 };
-                Controls.Add(content);
+                columns.Controls.Add(content, 0, 0);
+                preview = new MascotPreview(settings.Character) { Dock = DockStyle.Fill, Margin = new Padding(8, 0, 0, 0) };
+                columns.Controls.Add(preview, 1, 0);
+                var selector = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 8) };
+                selector.Controls.Add(new Label { Text = "キャラクター", AutoSize = true, Margin = new Padding(3, 8, 5, 0) });
+                character = new ComboBox {
+                    Name = "MascotCharacter", AccessibleName = "キャラクター", DropDownStyle = ComboBoxStyle.DropDownList,
+                    DrawMode = DrawMode.OwnerDrawFixed, Width = 176, ItemHeight = 26
+                };
+                foreach (MascotCharacter option in Enum.GetValues(typeof(MascotCharacter)))
+                    character.Items.Add(MascotArt.Name(option));
+                character.SelectedIndex = (int)settings.Character;
+                character.DrawItem += DrawCharacterOption;
+                character.SelectedIndexChanged += delegate {
+                    preview.Character = (MascotCharacter)character.SelectedIndex;
+                    preview.Invalidate();
+                };
+                selector.Controls.Add(character);
+                content.Controls.Add(selector);
                 content.Controls.Add(new Label { Text = "放送する曜日", AutoSize = true });
                 var days = new FlowLayoutPanel {
                     AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 12)
@@ -197,6 +249,20 @@ namespace Night2155
                 return picker;
             }
 
+            private void DrawCharacterOption(object sender, DrawItemEventArgs e)
+            {
+                e.DrawBackground();
+                if (e.Index < 0) return;
+                Rectangle text = e.Bounds;
+                text.X += 32;
+                text.Width -= 32;
+                MascotArt.DrawPortrait(e.Graphics, new RectangleF(e.Bounds.X + 3, e.Bounds.Y, 25, e.Bounds.Height),
+                    (MascotCharacter)e.Index, BroadcastKind.Advance);
+                TextRenderer.DrawText(e.Graphics, character.Items[e.Index].ToString(), Font, text, e.ForeColor,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                e.DrawFocusRectangle();
+            }
+
             private int SelectedDays()
             {
                 int days = 0;
@@ -223,7 +289,30 @@ namespace Night2155
             public ScheduleSettings ReadSettings()
             {
                 return new ScheduleSettings(SelectedDays(), WarningMinutes, EndMinutes,
-                    overdue.Checked, (int)overdueDelay.Value);
+                    overdue.Checked, (int)overdueDelay.Value, (MascotCharacter)character.SelectedIndex);
+            }
+        }
+
+        private sealed class MascotPreview : Control
+        {
+            public MascotCharacter Character { get; set; }
+
+            public MascotPreview(MascotCharacter character)
+            {
+                Character = character;
+                BackColor = MascotArt.Sky;
+                DoubleBuffered = true;
+                TabStop = false;
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                var view = new RectangleF(8, 8, Math.Max(1, Width - 16), Math.Max(1, Height - 35));
+                MascotArt.Draw(e.Graphics, view, Character, BroadcastKind.Advance);
+                TextRenderer.DrawText(e.Graphics, MascotArt.Name(Character), Font,
+                    new Rectangle(0, Math.Max(0, Height - 28), Width, 25), MascotArt.Ink,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
         }
     }
