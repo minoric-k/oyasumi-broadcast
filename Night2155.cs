@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -49,15 +49,16 @@ namespace Night2155 {
  }
  public sealed class BroadcastSchedule {
   DateTime lastWarning = DateTime.MinValue, lastEnd = DateTime.MinValue;
-  public int TakeDue(DateTime now) {
-   TimeSpan t = now.TimeOfDay;
-   if (t >= new TimeSpan(22,0,0)) {
-    if (lastEnd == now.Date) return 0;
-    lastEnd = lastWarning = now.Date;
+  public int TakeDue(DateTime now, ScheduleSettings settings) {
+   DateTime day = settings.BroadcastDay(now);
+   if (!settings.RunsOn(day.DayOfWeek) || now < day.AddMinutes(settings.WarningMinutes)) return 0;
+   if (now >= settings.EndAt(day)) {
+    if (lastEnd == day) return 0;
+    lastEnd = lastWarning = day;
     return 2200;
    }
-   if (t >= new TimeSpan(21,55,0) && lastWarning != now.Date) {
-    lastWarning = now.Date;
+   if (lastWarning != day) {
+    lastWarning = day;
     return 2155;
    }
    return 0;
@@ -71,16 +72,23 @@ namespace Night2155 {
   readonly ToolStripMenuItem updateItem;
   readonly System.Collections.Generic.List<Broadcast> windows = new System.Collections.Generic.List<Broadcast>();
   readonly BroadcastSchedule schedule = new BroadcastSchedule();
+  ScheduleSettings settings = ScheduleSettings.Default;
   Task<string> updateTask;
   DateTime nextUpdateCheck = DateTime.UtcNow.AddSeconds(5);
   string offeredVersion, downloadedVersion;
   bool installingUpdate, manualCheck;
   bool closing = false;
+  bool editingSettings, settingsLoadFailed;
   public string RestartScript { get; private set; }
   public NightContext(bool enableSound, int previewMode, string version, string root) {
    sound = enableSound;
    this.version = version;
    this.root = root;
+   try { settings = ScheduleStore.Load(ScheduleStore.UserPath); }
+   catch (IOException) { settingsLoadFailed = true; }
+   catch (UnauthorizedAccessException) { settingsLoadFailed = true; }
+   catch (FormatException) { settingsLoadFailed = true; }
+   catch (ArgumentException) { settingsLoadFailed = true; }
    previewOnly = previewMode != 0;
    if (previewOnly) {
     // Start after the message loop is running, with no resident timer or tray icon.
@@ -90,8 +98,9 @@ namespace Night2155 {
     return;
    }
    ContextMenuStrip menu = new ContextMenuStrip();
-   menu.Items.Add("2155 を試写", null, delegate { ShowBroadcast(false, true); });
-   menu.Items.Add("2200 を試写", null, delegate { ShowBroadcast(true, true); });
+   menu.Items.Add("放送の設定…", null, delegate { EditSettings(); });
+   menu.Items.Add("予告を試写", null, delegate { ShowBroadcast(false, true); });
+   menu.Items.Add("終了通知を試写", null, delegate { ShowBroadcast(true, true); });
    menu.Items.Add(new ToolStripSeparator());
    updateItem = new ToolStripMenuItem("更新を確認");
    updateItem.Click += delegate {
@@ -109,8 +118,21 @@ namespace Night2155 {
    timer.Start();
   }
   void CheckTime() {
-   int due = schedule.TakeDue(DateTime.Now);
+   if (editingSettings) return;
+   int due = schedule.TakeDue(DateTime.Now, settings);
    if (due != 0) ShowBroadcast(due == 2200, false);
+  }
+  void EditSettings() {
+   if (editingSettings) return;
+   editingSettings = true;
+   try {
+    using (var dialog = new ScheduleDialog(settings, ScheduleStore.UserPath, settingsLoadFailed)) {
+     if (dialog.ShowDialog() == DialogResult.OK) {
+      settings = dialog.SavedSettings;
+      settingsLoadFailed = false;
+     }
+    }
+   } finally { editingSettings = false; }
   }
   static bool ValidVersion(string value) {
    return value != null && Regex.IsMatch(value, @"\A[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(-preview\.[1-9][0-9]{0,4})?\z");
@@ -151,6 +173,7 @@ namespace Night2155 {
     BeginUpdate(offeredVersion, true);
   }
   void CheckUpdateTask() {
+   if (editingSettings) return;
    if (updateTask == null) {
     if (downloadedVersion == null && DateTime.UtcNow >= nextUpdateCheck && windows.Count == 0) BeginUpdate(null, false);
     return;
@@ -168,7 +191,10 @@ namespace Night2155 {
     }
     string nextScript = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                                       "OyasumiBroadcast", "versions", result, "2155.ps1");
-    if (windows.Count == 0 && DateTime.Now.TimeOfDay < new TimeSpan(21, 55, 0) && File.Exists(nextScript)) {
+    DateTime now = DateTime.Now;
+    DateTime day = settings.BroadcastDay(now);
+    bool inBroadcastPeriod = settings.RunsOn(day.DayOfWeek) && now >= day.AddMinutes(settings.WarningMinutes);
+    if (windows.Count == 0 && !inBroadcastPeriod && File.Exists(nextScript)) {
      RestartScript = nextScript;
      ExitThread();
     } else {
@@ -205,8 +231,10 @@ namespace Night2155 {
   }
   void ShowBroadcast(bool end, bool preview) {
    CloseWindows();
+   DateTime now = DateTime.Now;
+   DateTime endAt = preview ? now.AddMinutes(settings.LeadMinutes) : settings.EndAt(settings.BroadcastDay(now));
    foreach (Screen screen in Screen.AllScreens) {
-    Broadcast w = new Broadcast(screen, end, preview, Dismiss);
+    Broadcast w = new Broadcast(screen, end, preview, settings, endAt, Dismiss);
     windows.Add(w); w.Show();
    }
    foreach (Broadcast w in windows) { if (w.IsPrimary) { w.Activate(); w.FocusButton(); break; } }
@@ -223,10 +251,14 @@ namespace Night2155 {
   Font buttonFont;
   readonly System.Windows.Forms.Timer animation;
   readonly DateTime opened = DateTime.Now;
+  readonly DateTime endAt;
+  readonly string broadcastTime;
   readonly Color background, foreground, secondary;
   public bool IsPrimary { get; private set; }
-  public Broadcast(Screen screen, bool isEnd, bool isPreview, Action dismissAll) {
+  public Broadcast(Screen screen, bool isEnd, bool isPreview, ScheduleSettings settings, DateTime endAt, Action dismissAll) {
    end = isEnd; preview = isPreview; dismiss = dismissAll; IsPrimary = screen.Primary;
+   this.endAt = endAt;
+   broadcastTime = ScheduleSettings.FormatTime(end ? settings.EndMinutes : settings.WarningMinutes);
    background = ColorTranslator.FromHtml(end ? "#172440" : "#F7E9CF");
    foreground = ColorTranslator.FromHtml(end ? "#F7EAC9" : "#594634");
    secondary = ColorTranslator.FromHtml(end ? "#B6C5E0" : "#89735E");
@@ -273,7 +305,7 @@ namespace Night2155 {
     for(int i=0;i<stars.GetLength(0);i++) { float x=stars[i,0],y=stars[i,1]; float r=3+(float)(1.3*Math.Sin(elapsed*2+i)); Fill(g,"#F6E4AF",x-r,y-r,2*r,2*r); }
     Fill(g,"#F5D68B",808,33,69,69); Fill(g,"#172440",832,22,65,65);
    } else { Fill(g,"#EACB93",360,142,240,210); Fill(g,"#F3DCB3",381,157,198,182); }
-   CenterText(g,end?"2 2 0 0":"2 1 5 5",foreground,76,72,true,"Segoe UI");
+   CenterText(g,broadcastTime,foreground,76,72,true,"Segoe UI");
    CenterText(g,end?"おやすみ放送局  /  終了放送":"おやすみ放送局  /  予告放送",secondary,17,125,false,"Yu Gothic UI");
    float bob=end?0:(float)(4*Math.Sin(elapsed*2));
    GraphicsState state=g.Save(); g.TranslateTransform(0,bob);
@@ -291,8 +323,9 @@ namespace Night2155 {
    Fill(g,"#533F32",475,256,10,7); Line(g,"#533F32",3,P(470,267),P(480,272),P(490,267));
    if(end) CenterText(g,"z z z",C("#B6C5E0"),23,174,true,"Segoe UI");
    g.Restore(state);
-   int minutes = preview?5:Math.Max(1, Math.Min(5,(int)Math.Ceiling((DateTime.Today.AddHours(22)-DateTime.Now).TotalMinutes)));
-   CenterText(g,end?"今日はもうおしまい。":"あと"+minutes+"分で22時だよ！",foreground,43,370,true,"Yu Gothic UI");
+   int minutes = Math.Max(1, (int)Math.Ceiling((endAt - DateTime.Now).TotalMinutes));
+   string remaining = minutes < 60 ? minutes + "分" : (minutes / 60) + "時間 " + (minutes % 60) + "分";
+   CenterText(g,end?"今日はもうおしまい。":"終了まであと " + remaining,foreground,43,370,true,"Yu Gothic UI");
    CenterText(g,end?"また明日。おやすみなさい。":"セーブして、終わる準備をしよう。",secondary,23,419,false,"Yu Gothic UI");
    CenterText(g,preview?"試写モード  /  Esc で閉じる":(end?"確認ボタンまたは Esc で閉じる":"20秒で閉じます  /  Esc でも閉じられます"),secondary,12,524,false,"Yu Gothic UI");
   }

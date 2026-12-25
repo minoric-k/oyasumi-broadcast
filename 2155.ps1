@@ -43,8 +43,8 @@ try {
     }
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
-    $source = Get-Content -LiteralPath (Join-Path $root 'Night2155.cs') -Raw -Encoding UTF8
-    Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies 'System.Windows.Forms.dll','System.Drawing.dll','System.dll'
+    $sources = @('Night2155.cs','ScheduleSettings.cs','ScheduleDialog.cs') | ForEach-Object { Join-Path $root $_ }
+    Add-Type -Path $sources -ReferencedAssemblies 'System.Windows.Forms.dll','System.Drawing.dll','System.dll'
     $previewMode = 0
     if ($Preview) { $previewMode = [int]$Preview }
     $appVersion = (Get-Content -LiteralPath (Join-Path $root 'VERSION') -Raw).Trim()
