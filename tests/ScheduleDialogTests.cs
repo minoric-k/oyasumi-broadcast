@@ -36,6 +36,10 @@ public static class ScheduleDialogTests
                 var tabs = Children(dialog).OfType<TabControl>().Single();
                 var startup = Children(dialog).OfType<CheckBox>().Single(box => box.Text.StartsWith("Windows"));
                 var save = Children(dialog).OfType<Button>().Single(button => button.Text == "保存");
+                var weekdayControls = Weekdays(tabs.TabPages[0]).ToArray();
+                if (weekdayControls.Length != 7 || weekdayControls.Any(day =>
+                    !day.Visible || !day.Parent.ClientRectangle.Contains(day.Bounds)))
+                    throw new Exception("All seven weekdays must be visible inside the settings form");
                 if (tabs.TabPages.Count != 3 || !startup.Checked ||
                     Weekdays(tabs.TabPages[0]).Any(day => !day.Checked) ||
                     Weekdays(tabs.TabPages[1]).Any(day => day.Checked) ||

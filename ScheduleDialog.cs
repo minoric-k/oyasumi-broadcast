@@ -47,7 +47,7 @@ namespace Night2155
             title.Disposed += delegate { titleFont.Dispose(); };
             content.Controls.Add(title);
             tabs = new TabControl {
-                Size = new Size(640, 275), Margin = new Padding(0, 0, 0, 12),
+                Size = new Size(640, 303), Margin = new Padding(0, 0, 0, 12),
                 DrawMode = TabDrawMode.OwnerDrawFixed, SizeMode = TabSizeMode.Fixed, ItemSize = new Size(162, 34)
             };
             tabs.DrawItem += DrawTab;
@@ -193,8 +193,8 @@ namespace Night2155
                 selector.Controls.Add(character);
                 content.Controls.Add(selector);
                 content.Controls.Add(new Label { Text = "放送する曜日", AutoSize = true });
-                var days = new FlowLayoutPanel {
-                    AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 12)
+                var days = new TableLayoutPanel {
+                    AutoSize = true, ColumnCount = 4, RowCount = 2, Margin = new Padding(0, 2, 0, 8)
                 };
                 string[] labels = { "日曜", "月曜", "火曜", "水曜", "木曜", "金曜", "土曜" };
                 for (int offset = 1; offset <= 7; offset++)
@@ -205,7 +205,7 @@ namespace Night2155
                         Margin = new Padding(3, 3, 8, 3)
                     };
                     weekdays[day] = checkbox;
-                    days.Controls.Add(checkbox);
+                    days.Controls.Add(checkbox, (offset - 1) % 4, (offset - 1) / 4);
                 }
                 content.Controls.Add(days);
 
