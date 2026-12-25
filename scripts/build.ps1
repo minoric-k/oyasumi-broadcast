@@ -13,7 +13,7 @@ foreach ($file in $files) {
 [void][scriptblock]::Create((Get-Content Updater.ps1 -Raw -Encoding UTF8))
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-$sources = @('Night2155.cs','ScheduleSettings.cs','ScheduleDialog.cs','BroadcastQueue.cs','MascotArt.cs','BroadcastAnimation.cs','BroadcastSceneArt.cs','tests/ScheduleTests.cs','tests/ScheduleDialogTests.cs') | ForEach-Object { Join-Path $PWD.Path $_ }
+$sources = @('Night2155.cs','ScheduleSettings.cs','ScheduleDialog.cs','BroadcastQueue.cs','MascotArt.cs','BroadcastAnimation.cs','BroadcastSceneArt.cs','tests/ScheduleTests.cs','tests/ScheduleDialogTests.cs','tests/AnimationTests.cs') | ForEach-Object { Join-Path $PWD.Path $_ }
 Add-Type -Path $sources -ReferencedAssemblies 'System.Windows.Forms.dll','System.Drawing.dll','System.dll','System.Core.dll'
 if (![Night2155.Program].GetMethod('Run')) { throw 'Missing entry point' }
 [ScheduleTests]::Main()

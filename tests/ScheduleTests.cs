@@ -23,6 +23,7 @@ public static class ScheduleTests
         AcrossMidnight();
         QueuedNotices();
         StorageAndMigration();
+        AnimationTests.Run();
         Console.WriteLine("Schedule, expiration, and migration tests passed.");
     }
 

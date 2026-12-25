@@ -14,9 +14,9 @@ namespace Night2155 {
  public static class Program {
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
   public static void Run(bool sound, int previewMode, string version, string root,
-                         bool launchAtSignIn, Action<bool> configureStartup) {
+                         bool launchAtSignIn, Action<bool> configureStartup, MascotCharacter? previewCharacter = null) {
    if (previewMode != 0 && previewMode != 2155 && previewMode != 2200 && previewMode != 3) throw new ArgumentOutOfRangeException("previewMode");
-   if (previewMode != 0) { RunContext(sound, previewMode, version, root, false, configureStartup); return; }
+   if (previewMode != 0) { RunContext(sound, previewMode, version, root, false, configureStartup, previewCharacter); return; }
    bool created;
    string restartScript;
    using (Mutex mutex = new Mutex(true, "Local\\Night2155-v1", out created)) {
@@ -40,12 +40,12 @@ namespace Night2155 {
    };
   }
   static string RunContext(bool sound, int previewMode, string version, string root,
-                           bool launchAtSignIn, Action<bool> configureStartup) {
+                           bool launchAtSignIn, Action<bool> configureStartup, MascotCharacter? previewCharacter = null) {
    try { SetProcessDPIAware(); } catch { }
    Application.EnableVisualStyles();
    Application.SetCompatibleTextRenderingDefault(false);
    using (NightContext context = new NightContext(sound, previewMode, version, root,
-                                                  launchAtSignIn, configureStartup)) {
+                                                  launchAtSignIn, configureStartup, previewCharacter)) {
     Application.Run(context);
     return context.RestartScript;
    }
@@ -125,7 +125,7 @@ namespace Night2155 {
   bool editingSettings, settingsLoadFailed, launchAtSignIn, startupRegistrationFailed, waitWhenIdle;
   public string RestartScript { get; private set; }
   public NightContext(bool enableSound, int previewMode, string version, string root,
-                      bool launchAtSignIn, Action<bool> configureStartup) {
+                      bool launchAtSignIn, Action<bool> configureStartup, MascotCharacter? previewCharacter = null) {
    sound = enableSound;
    this.version = version;
    this.root = root;
@@ -141,7 +141,7 @@ namespace Night2155 {
     // Start after the message loop is running, with no resident timer or tray icon.
     timer = new System.Windows.Forms.Timer { Interval = 50 };
     timer.Tick += delegate { timer.Stop(); ShowPreview(0, previewMode == 3 ? BroadcastKind.Overdue :
-      (previewMode == 2200 ? BroadcastKind.End : BroadcastKind.Advance)); };
+      (previewMode == 2200 ? BroadcastKind.End : BroadcastKind.Advance), previewCharacter); };
     timer.Start();
     return;
    }
@@ -154,6 +154,7 @@ namespace Night2155 {
    menu.Items.Add(PreviewMenu("予告を試写", BroadcastKind.Advance));
    menu.Items.Add(PreviewMenu("終了通知を試写", BroadcastKind.End));
    menu.Items.Add(PreviewMenu("警告を試写", BroadcastKind.Overdue));
+   menu.Items.Add(PreviewByCharacterMenu());
    menu.Items.Add(new ToolStripSeparator());
    updateItem = new ToolStripMenuItem("更新を確認");
    updateItem.Click += delegate {
@@ -190,11 +191,23 @@ namespace Night2155 {
    }
    return menu;
   }
-  void ShowPreview(int slot, BroadcastKind kind) {
+  ToolStripMenuItem PreviewByCharacterMenu() {
+   var menu = new ToolStripMenuItem("キャラクターで試写");
+   foreach (MascotCharacter character in Enum.GetValues(typeof(MascotCharacter))) {
+    var selected = character;
+    var child = new ToolStripMenuItem(MascotArt.Name(character));
+    child.DropDownItems.Add("予告", null, delegate { ShowPreview(0, BroadcastKind.Advance, selected); });
+    child.DropDownItems.Add("終了", null, delegate { ShowPreview(0, BroadcastKind.End, selected); });
+    child.DropDownItems.Add("警告", null, delegate { ShowPreview(0, BroadcastKind.Overdue, selected); });
+    menu.DropDownItems.Add(child);
+   }
+   return menu;
+  }
+  void ShowPreview(int slot, BroadcastKind kind, MascotCharacter? previewCharacter = null) {
    ScheduleSettings setting = settings[slot];
    DateTime now = DateTime.Now;
    ShowBroadcast(slot, kind, true, setting, now.AddMinutes(setting.LeadMinutes),
-                 now.AddMinutes(ScheduleSettings.NoticeValidityMinutes));
+                 now.AddMinutes(ScheduleSettings.NoticeValidityMinutes), previewCharacter);
   }
   void EditSettings() {
    if (editingSettings) return;
@@ -307,11 +320,12 @@ namespace Night2155 {
     activeBroadcast = null;
    } finally { closing = false; }
   }
-  void ShowBroadcast(int slot, BroadcastKind kind, bool preview, ScheduleSettings setting, DateTime endAt, DateTime expiresAt) {
+  void ShowBroadcast(int slot, BroadcastKind kind, bool preview, ScheduleSettings setting, DateTime endAt, DateTime expiresAt,
+                     MascotCharacter? previewCharacter = null) {
    CloseWindows();
    var playback = new Stopwatch();
    foreach (Screen screen in Screen.AllScreens) {
-    Broadcast w = new Broadcast(screen, slot, kind, preview, setting, endAt, expiresAt, Dismiss, playback);
+    Broadcast w = new Broadcast(screen, slot, kind, preview, setting, endAt, expiresAt, Dismiss, playback, previewCharacter);
     windows.Add(w); w.Show();
    }
    playback.Start();
@@ -347,9 +361,9 @@ namespace Night2155 {
   readonly Color background, foreground, secondary;
   public bool IsPrimary { get; private set; }
   public Broadcast(Screen screen, int slot, BroadcastKind kind, bool isPreview, ScheduleSettings settings, DateTime endAt, DateTime expiresAt, Action dismissAll,
-                   Stopwatch sharedPlayback = null) {
+                   Stopwatch sharedPlayback = null, MascotCharacter? previewCharacter = null) {
    this.kind = kind;
-   character = settings.Character;
+   character = previewCharacter ?? settings.Character;
    playback = sharedPlayback ?? Stopwatch.StartNew();
    storyboard = BroadcastAnimation.For(kind);
    clockMinutes = settings.EndMinutes;
@@ -468,10 +482,7 @@ namespace Night2155 {
    CenterText(g,broadcastLabel,Color.White,16,40,true,"Yu Gothic UI",393,174);
    CenterText(g,broadcastTime,foreground,65,100,true,"Segoe UI");
    StoryFrame frame = storyboard.FrameAt(playback.ElapsedMilliseconds);
-   if (character == MascotCharacter.Bear)
-    BroadcastSceneArt.Draw(g, new RectangleF(220,133,520,224), character, kind, frame, clockMinutes);
-   else
-    MascotArt.Draw(g, new RectangleF(292,135,376,214), character, kind);
+   BroadcastSceneArt.Draw(g, new RectangleF(220,133,520,224), character, kind, frame, clockMinutes);
    paintedFrame = frame;
    int minutes = RemainingMinutes(DateTime.Now);
    paintedMinutes = minutes;

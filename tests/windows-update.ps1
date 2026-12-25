@@ -9,18 +9,18 @@ $baseline = Join-Path $testRoot 'baseline'
 $updateHome = Join-Path $testRoot 'profile'
 $cache = Join-Path $updateHome 'versions'
 New-Item -ItemType Directory -Path $baseline, $updateHome | Out-Null
-Set-Content -LiteralPath (Join-Path $baseline 'VERSION') -Value '0.3.0-preview.8'
+Set-Content -LiteralPath (Join-Path $baseline 'VERSION') -Value '0.3.0-preview.9'
 
 if ((Find-OyasumiPackage $baseline $cache).Directory -ne $baseline) { throw 'Baseline did not load' }
-if ((Read-OyasumiVersion '0.3.0-preview.10') -le (Read-OyasumiVersion '0.3.0-preview.8') -or
+if ((Read-OyasumiVersion '0.3.0-preview.10') -le (Read-OyasumiVersion '0.3.0-preview.9') -or
     (Read-OyasumiVersion '0.3.0') -le (Read-OyasumiVersion '0.3.0-preview.10')) {
     throw 'Incorrect prerelease ordering'
 }
 
 if ($Live) {
-    $offer = & (Join-Path $repo 'Updater.ps1') -Action Check -CurrentVersion '0.3.0-preview.8'
+    $offer = & (Join-Path $repo 'Updater.ps1') -Action Check -CurrentVersion '0.3.0-preview.9'
     if ($offer -cne $buildVersion) { throw 'Wrong version offered by public GitHub Releases' }
-    if ((Invoke-OyasumiUpdate '0.3.0-preview.8' $offer $updateHome) -cne $buildVersion) {
+    if ((Invoke-OyasumiUpdate '0.3.0-preview.9' $offer $updateHome) -cne $buildVersion) {
         throw 'No matching update was downloaded without credentials'
     }
     if ((Find-OyasumiPackage $baseline $cache).Name -cne $buildVersion) {
@@ -52,19 +52,19 @@ function Save-OyasumiAsset($Client, $Id, $Path) {
     Write-Output 'This output must not reach the application launcher.'
 }
 
-if ((Invoke-OyasumiUpdate '0.3.0-preview.8' '' $updateHome) -cne $buildVersion -or $script:downloadCount -ne 0) {
+if ((Invoke-OyasumiUpdate '0.3.0-preview.9' '' $updateHome) -cne $buildVersion -or $script:downloadCount -ne 0) {
     throw 'Checking for an update should only offer it'
 }
 if (Invoke-OyasumiUpdate $buildVersion '' $updateHome) { throw 'The installed version was offered again' }
 $validDigest = $script:fixtureAsset.digest
 $script:fixtureAsset.digest = 'sha256:' + ('0' * 64)
 $blocked = $false
-try { [void](Invoke-OyasumiUpdate '0.3.0-preview.8' $buildVersion $updateHome) } catch { $blocked = $true }
+try { [void](Invoke-OyasumiUpdate '0.3.0-preview.9' $buildVersion $updateHome) } catch { $blocked = $true }
 if (!$blocked -or (Find-OyasumiPackage $baseline $cache).Directory -ne $baseline) {
     throw 'A mismatched checksum was installed'
 }
 $script:fixtureAsset.digest = $validDigest
-if ((Invoke-OyasumiUpdate '0.3.0-preview.8' $buildVersion $updateHome) -cne $buildVersion) {
+if ((Invoke-OyasumiUpdate '0.3.0-preview.9' $buildVersion $updateHome) -cne $buildVersion) {
     throw 'The validated release was not installed'
 }
 $app = Find-OyasumiPackage $baseline $cache

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -38,7 +39,13 @@ public static class WindowsPreview
 
     public static IntPtr Find(uint processId, string title)
     {
-        IntPtr match = IntPtr.Zero;
+        IntPtr[] windows = FindAll(processId, title);
+        return windows.Length == 0 ? IntPtr.Zero : windows[0];
+    }
+
+    public static IntPtr[] FindAll(uint processId, string title)
+    {
+        var matches = new List<IntPtr>();
         EnumWindows(delegate(IntPtr window, IntPtr state)
         {
             uint owner;
@@ -51,10 +58,10 @@ public static class WindowsPreview
             if (text.ToString() != title)
                 return true;
 
-            match = window;
-            return false;
+            matches.Add(window);
+            return true;
         }, IntPtr.Zero);
-        return match;
+        return matches.ToArray();
     }
 
     public static bool MatchesBounds(IntPtr window, int left, int top, int right, int bottom)

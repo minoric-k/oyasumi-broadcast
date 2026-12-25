@@ -51,29 +51,57 @@ Write-Host 'Startup shortcut installed and removed successfully.'
 Add-Type -Path (Join-Path $PSScriptRoot 'WindowsPreview.cs')
 [void][WindowsPreview]::SetProcessDPIAware()
 Add-Type -AssemblyName System.Windows.Forms
-foreach ($mode in '2155', '2200', 'Overdue') {
+function Test-PackagedPreview([string]$Character, [string]$Mode) {
     $preview = Start-Process -FilePath $powershell -WindowStyle Hidden -PassThru `
-        -ArgumentList ($appArgs + @('-Preview', $mode, '-Silent'))
+        -ArgumentList ($appArgs + @('-Preview', $Mode, '-PreviewCharacter', $Character, '-Silent'))
     try {
         $timer = [Diagnostics.Stopwatch]::StartNew()
-        $window = [IntPtr]::Zero
+        $windows = @()
+        $screens = [Windows.Forms.Screen]::AllScreens
         while ($timer.Elapsed.TotalSeconds -lt 25 -and !$preview.HasExited) {
-            $window = [WindowsPreview]::Find($preview.Id, $mode)
-            if ($window -ne [IntPtr]::Zero) { break }
+            $windows = @([WindowsPreview]::FindAll($preview.Id, $Mode))
+            if ($windows.Count -eq $screens.Count) { break }
             Start-Sleep -Milliseconds 100
         }
-        if ($window -eq [IntPtr]::Zero) { throw "Preview $mode did not show its window" }
-        $bounds = [Windows.Forms.Screen]::FromHandle($window).Bounds
-        if (![WindowsPreview]::MatchesBounds($window, $bounds.Left, $bounds.Top, $bounds.Right, $bounds.Bottom)) {
-            throw "Preview $mode does not cover its screen"
+        if ($windows.Count -ne $screens.Count) {
+            throw "Preview $Character / $Mode did not show one window per screen"
         }
-        [WindowsPreview]::PressEscape($window)
-        if (!$preview.WaitForExit(5000)) { throw "Preview $mode did not close with Escape" }
-        if ($preview.ExitCode -ne 0) { throw "Preview $mode exited with $($preview.ExitCode)" }
-        Write-Host "Preview $mode covered its screen and closed with Escape."
+        foreach ($screen in $screens) {
+            $bounds = $screen.Bounds
+            if (!($windows | Where-Object { [WindowsPreview]::MatchesBounds($_, $bounds.Left, $bounds.Top, $bounds.Right, $bounds.Bottom) })) {
+                throw "Preview $Character / $Mode does not cover $($screen.DeviceName)"
+            }
+        }
+
+        # Measure a full warning story, which has two mascots and the fastest frames.
+        if ($Character -eq 'Bear' -and $Mode -eq 'Overdue') {
+            $preview.Refresh()
+            $cpuStart = $preview.TotalProcessorTime
+            $workingSet = $preview.WorkingSet64
+            $sample = [Diagnostics.Stopwatch]::StartNew()
+            while ($sample.ElapsedMilliseconds -lt 8500 -and !$preview.HasExited) {
+                Start-Sleep -Milliseconds 250
+                $preview.Refresh()
+                $workingSet = [Math]::Max($workingSet, $preview.WorkingSet64)
+            }
+            if ($preview.HasExited) { throw 'The warning should hold the bedtime scene after the story' }
+            $cpuPercent = ($preview.TotalProcessorTime - $cpuStart).TotalMilliseconds * 100 / $sample.ElapsedMilliseconds
+            Write-Host ("WARNING PERFORMANCE: {0:N2}% of one logical core, {1:N1} MiB peak sampled working set over {2:N1}s on {3} screen(s)." -f `
+                $cpuPercent, ($workingSet / 1MB), $sample.Elapsed.TotalSeconds, $screens.Count)
+        }
+        [WindowsPreview]::PressEscape($windows[$windows.Count - 1])
+        if (!$preview.WaitForExit(5000)) { throw "Preview $Character / $Mode did not close with Escape" }
+        if ($preview.ExitCode -ne 0) { throw "Preview $Character / $Mode exited with $($preview.ExitCode)" }
+        Write-Host "Preview $Character / $Mode covered $($screens.Count) screen(s) and closed with Escape."
     } finally {
         if (!$preview.HasExited) { $preview.Kill() }
         $preview.Dispose()
+    }
+}
+
+foreach ($character in 'Bear', 'Cat', 'Chick') {
+    foreach ($mode in '2155', '2200', 'Overdue') {
+        Test-PackagedPreview -Character $character -Mode $mode
     }
 }
 

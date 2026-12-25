@@ -3,7 +3,8 @@
     [switch]$RemoveStartup,
     [switch]$Silent,
     [switch]$SkipUpdate,
-    [ValidateSet('2155','2200','Overdue')][string]$Preview
+    [ValidateSet('2155','2200','Overdue')][string]$Preview,
+    [ValidateSet('Bear','Cat','Chick')][string]$PreviewCharacter
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -46,6 +47,7 @@ function Set-UserStartup([bool]$Enabled) {
 }
 
 try {
+    if ($PreviewCharacter -and !$Preview) { throw 'PreviewCharacter requires Preview.' }
     if (($InstallStartup -and $RemoveStartup) -or ($Preview -and ($InstallStartup -or $RemoveStartup))) {
         throw 'Specify only one operation: InstallStartup, RemoveStartup, or Preview.'
     }
@@ -82,7 +84,9 @@ try {
     $appVersion = (Get-Content -LiteralPath (Join-Path $root 'VERSION') -Raw).Trim()
     $launchAtSignIn = !(Test-Path -LiteralPath $startupDisabled)
     $configureStartup = [Action[bool]] { param($enabled) Set-UserStartup $enabled }
-    [Night2155.Program]::Run((-not $Silent.IsPresent), $previewMode, $appVersion, $root, $launchAtSignIn, $configureStartup)
+    $characterOverride = $null
+    if ($PreviewCharacter) { $characterOverride = [Night2155.MascotCharacter]$PreviewCharacter }
+    [Night2155.Program]::Run((-not $Silent.IsPresent), $previewMode, $appVersion, $root, $launchAtSignIn, $configureStartup, $characterOverride)
 } catch {
     $log = Join-Path $env:TEMP '2155-error.log'
     $_ | Out-String | Set-Content -LiteralPath $log -Encoding UTF8
