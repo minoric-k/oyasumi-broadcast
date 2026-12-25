@@ -372,8 +372,8 @@ namespace Night2155 {
    preview = isPreview; dismiss = dismissAll; IsPrimary = screen.Primary;
    this.endAt = endAt;
    broadcastTime = settings.FormatTime(kind);
-   broadcastLabel = "放送 " + (slot + 1) + (overdue ? "　/　警告" :
-    (end ? "　/　終了" : "　/　予告"));
+   broadcastLabel = "{放送|ほうそう} " + (slot + 1) + (overdue ? "　/　{警告|けいこく}" :
+    (end ? "　/　{終了|しゅうりょう}" : "　/　{予告|よこく}"));
    background = overdue ? C("#FFE4A0") : (end ? MascotArt.Ink : MascotArt.Cream);
    foreground = C(overdue ? "#722722" : (end ? "#FFF7E8" : "#1E304D"));
    secondary = C(overdue ? "#78382D" : (end ? "#C0D2EA" : "#426487"));
@@ -479,23 +479,22 @@ namespace Night2155 {
 
    DrawBackdrop(g);
    Pill(g,accent,393,24,174,32);
-   CenterText(g,broadcastLabel,Color.White,16,40,true,"Yu Gothic UI",393,174);
+   FuriganaText.DrawCentered(g,broadcastLabel,Color.White,16,44,true,393,174);
    CenterText(g,broadcastTime,foreground,65,100,true,"Segoe UI");
    StoryFrame frame = storyboard.FrameAt(playback.ElapsedMilliseconds);
-   BroadcastSceneArt.Draw(g, new RectangleF(220,133,520,224), character, kind, frame, clockMinutes);
+   BroadcastSceneArt.Draw(g, new RectangleF(220,130,520,208), character, kind, frame, clockMinutes);
    paintedFrame = frame;
    int minutes = RemainingMinutes(DateTime.Now);
    paintedMinutes = minutes;
-   string remaining = minutes < 60 ? minutes + "分" : (minutes / 60) + "時間 " + (minutes % 60) + "分";
-   string message = overdue ? "おしまいの時間、すぎてるよ！" :
-    (end ? "今日はもうおしまい。" : "終了まであと " + remaining);
+   string message = overdue ? "おしまいの{時間|じかん}、すぎてるよ！" :
+    (end ? "{今日|きょう}はもうおしまい。" : "{終了|しゅうりょう}まであと " + FuriganaText.FormatMinutes(minutes));
    string detail = overdue ? "まだやってるの？ セーブして、そろそろおしまいにしよう。" :
-    (end ? "また明日。おやすみなさい。" : "セーブして、終わる準備をしよう。");
-   CenterText(g,message,foreground,39,384,true,"Yu Gothic UI");
-   CenterText(g,detail,secondary,21,425,false,"Yu Gothic UI");
-   CenterText(g,preview ? "試写モード  /  Esc で閉じる" :
-    (end||overdue ? "時間が来ると自動で閉じます  /  Esc でも閉じられます" : "20秒で閉じます  /  Esc でも閉じられます"),
-    secondary,12,520,false,"Yu Gothic UI");
+    (end ? "また{明日|あした}。おやすみなさい。" : "セーブして、{終|お}わる{準備|じゅんび}をしよう。");
+   FuriganaText.DrawCentered(g,message,foreground,35,382,true);
+   FuriganaText.DrawCentered(g,detail,secondary,19,438,false);
+   FuriganaText.DrawCentered(g,preview ? "{試写|ししゃ}モード  /  Esc で{閉|と}じる" :
+    (end||overdue ? "{時間|じかん}が{来|く}ると{自動|じどう}で{閉|と}じます  /  Esc でも{閉|と}じられます" :
+     "20{秒|びょう}で{閉|と}じます  /  Esc でも{閉|と}じられます"), secondary,12,523,false);
   }
  }
 }

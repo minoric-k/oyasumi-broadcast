@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Night2155;
 
@@ -29,6 +29,12 @@ public static class AnimationTests
             Require(!ReferenceEquals(story.FrameAt(story.Duration), story.FrameAt(story.Duration + 1000)),
                 "The sleeping hold needs a discrete breathing frame");
         }
+        Require(FuriganaText.FormatMinutes(1) == "{1分|いっぷん}" &&
+            FuriganaText.FormatMinutes(8) == "{8分|はっぷん}" &&
+            FuriganaText.FormatMinutes(10) == "{10分|じゅっぷん}" &&
+            FuriganaText.FormatMinutes(21) == "{21分|にじゅういっぷん}" &&
+            FuriganaText.FormatMinutes(30) == "{30分|さんじゅっぷん}", "The minute readings are incorrect");
+        Console.WriteLine("Furigana readings passed.");
         Console.WriteLine("All storyboard orders, frame boundaries, and closing loops passed.");
     }
 

@@ -76,7 +76,7 @@ try {
     }
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
-    $sources = @('Night2155.cs','ScheduleSettings.cs','ScheduleDialog.cs','BroadcastQueue.cs','MascotArt.cs','BroadcastAnimation.cs','BroadcastSceneArt.cs') | ForEach-Object { Join-Path $root $_ }
+    $sources = @('Night2155.cs','ScheduleSettings.cs','ScheduleDialog.cs','BroadcastQueue.cs','MascotArt.cs','BroadcastAnimation.cs','BroadcastSceneArt.cs','FuriganaText.cs') | ForEach-Object { Join-Path $root $_ }
     Add-Type -Path $sources -ReferencedAssemblies 'System.Windows.Forms.dll','System.Drawing.dll','System.dll'
     $previewMode = 0
     if ($Preview -eq 'Overdue') { $previewMode = 3 }
