@@ -21,7 +21,8 @@ namespace Night2155
         public bool WaitWhenIdle { get; private set; }
 
         public ScheduleDialog(ScheduleSettings[] settings, string path, bool loadFailed, bool launchAtSignIn,
-            bool retryStartup, Action<bool> configureStartup, Icon appIcon = null, bool waitWhenIdle = false)
+            bool retryStartup, Action<bool> configureStartup, Icon appIcon = null, bool waitWhenIdle = false,
+            Action<int, BroadcastKind, ScheduleSettings> playPreview = null)
         {
             this.path = path;
             this.configureStartup = configureStartup;
@@ -38,85 +39,94 @@ namespace Night2155
             AutoScaleMode = AutoScaleMode.Font;
             AutoSize = true;
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            Padding = new Padding(16);
+            Padding = new Padding(19, 14, 19, 14);
             Font = SystemFonts.MessageBoxFont;
-            BackColor = MascotArt.Cream;
-            ForeColor = MascotArt.Ink;
+            BackColor = ScheduleTheme.Background;
+            ForeColor = ScheduleTheme.Text;
 
-            var content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, AutoSize = true };
+            var content = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, Dock = DockStyle.Fill, BackColor = BackColor };
             Controls.Add(content);
-            var titleFont = new Font(Font.FontFamily, 15f, FontStyle.Bold);
-            var title = new Label { Text = "放送の設定", Font = titleFont, AutoSize = true, Margin = new Padding(0, 0, 0, 12) };
-            title.Disposed += delegate { titleFont.Dispose(); };
+            var title = Heading("放送の設定", 20);
+            title.Margin = new Padding(0, 0, 0, 12);
             content.Controls.Add(title);
             tabs = new TabControl {
-                Size = new Size(640, 303), Margin = new Padding(0, 0, 0, 12),
-                DrawMode = TabDrawMode.OwnerDrawFixed, SizeMode = TabSizeMode.Fixed, ItemSize = new Size(162, 34)
+                Size = new Size(700, 283), Margin = new Padding(0, 0, 0, 11), Appearance = TabAppearance.FlatButtons,
+                DrawMode = TabDrawMode.OwnerDrawFixed, SizeMode = TabSizeMode.Fixed, ItemSize = new Size(132, 36)
             };
             tabs.DrawItem += DrawTab;
-            save = new Button {
-                Text = "保存", Size = new Size(104, 32), FlatStyle = FlatStyle.Flat,
-                BackColor = MascotArt.Blue, ForeColor = Color.White
-            };
-            save.FlatAppearance.BorderSize = 0;
+            save = new ScheduleButton("保存", 96, ScheduleButtonKind.Primary);
             for (int slot = 0; slot < editors.Length; slot++)
             {
-                var page = new TabPage("放送 " + (slot + 1)) { BackColor = MascotArt.Cream };
-                var editor = new ScheduleEditor(settings[slot]);
+                int number = slot;
+                var page = new TabPage { BackColor = BackColor };
+                Action<BroadcastKind, ScheduleSettings> preview = playPreview == null ? null :
+                    (Action<BroadcastKind, ScheduleSettings>)((kind, draft) => playPreview(number, kind, draft));
+                var editor = new ScheduleEditor(settings[slot], preview);
                 editors[slot] = editor;
                 editor.Changed += RefreshTabs;
                 page.Controls.Add(editor);
                 tabs.TabPages.Add(page);
             }
             content.Controls.Add(tabs);
-            startup = new CheckBox {
-                Text = "Windowsへのサインイン時に自動で起動する",
-                AutoSize = true,
-                Checked = launchAtSignIn
+
+            var footer = new TableLayoutPanel {
+                Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, Margin = new Padding(0), BackColor = BackColor
             };
-            content.Controls.Add(startup);
-            idle = new CheckBox {
-                Name = "WaitWhenIdle", Text = "10分以上操作がないときは通知を待つ",
-                AutoSize = true, Checked = waitWhenIdle
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            var options = new FlowLayoutPanel {
+                AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0), BackColor = BackColor
             };
-            content.Controls.Add(idle);
+            startup = new ScheduleCheckBox("Windowsにサインインしたときに起動", launchAtSignIn);
+            idle = new ScheduleCheckBox("10分以上操作がないときは通知を待つ", waitWhenIdle) { Name = "WaitWhenIdle" };
+            options.Controls.Add(startup);
+            options.Controls.Add(idle);
+            footer.Controls.Add(options, 0, 0);
+
+            var buttons = new FlowLayoutPanel {
+                AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right | AnchorStyles.Bottom,
+                Margin = new Padding(0, 0, 0, 2), BackColor = BackColor
+            };
+            var cancel = new ScheduleButton("閉じる", 90, ScheduleButtonKind.Outline) { DialogResult = DialogResult.Cancel };
+            buttons.Controls.Add(cancel);
+            buttons.Controls.Add(save);
+            footer.Controls.Add(buttons, 1, 0);
+            content.Controls.Add(footer);
             if (loadFailed)
                 content.Controls.Add(new Label { Text = "保存済みの設定を読み込めなかったため、初期値を表示しています。", AutoSize = true });
             if (retryStartup)
                 content.Controls.Add(new Label { Text = "自動起動を登録できませんでした。保存すると再試行します。", AutoSize = true });
-
-            var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
-            var cancel = new Button { Text = "キャンセル", AutoSize = true, DialogResult = DialogResult.Cancel };
-            buttons.Controls.Add(cancel);
-            buttons.Controls.Add(save);
-            content.Controls.Add(buttons);
             AcceptButton = save;
             CancelButton = cancel;
             save.Click += delegate { SaveSettings(); };
             RefreshTabs();
         }
 
+        private static Label Heading(string text, float size)
+        {
+            var label = new Label { Text = text, AutoSize = true };
+            var font = new Font(SystemFonts.MessageBoxFont.FontFamily, size, FontStyle.Bold);
+            label.Font = font;
+            label.Disposed += delegate { font.Dispose(); };
+            return label;
+        }
+
         private void DrawTab(object sender, DrawItemEventArgs e)
         {
             bool selected = e.Index == tabs.SelectedIndex;
-            Rectangle bounds = e.Bounds;
-            bounds.Width -= 2;
-            using (var brush = new SolidBrush(selected ? MascotArt.Blue : MascotArt.Sky))
-                e.Graphics.FillRectangle(brush, bounds);
-            TextRenderer.DrawText(e.Graphics, tabs.TabPages[e.Index].Text, Font, bounds,
-                selected ? Color.White : MascotArt.Ink,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-            e.DrawFocusRectangle();
+            Rectangle bounds = Rectangle.Inflate(e.Bounds, -1, -1);
+            using (var brush = new SolidBrush(ScheduleTheme.Background)) e.Graphics.FillRectangle(brush, e.Bounds);
+            ScheduleTheme.PaintBox(e.Graphics, bounds, 9, selected ? ScheduleTheme.Primary : ScheduleTheme.SoftBlue);
+            ScheduleTheme.DrawText(e.Graphics, tabs.TabPages[e.Index].Text, Font, bounds,
+                selected ? ScheduleTheme.PrimaryText : ScheduleTheme.Text);
+            if (selected && tabs.Focused)
+                ScheduleTheme.DrawFocus(e.Graphics, bounds, ScheduleTheme.PrimaryText, ScheduleTheme.Primary);
         }
 
         private void RefreshTabs()
         {
             for (int slot = 0; slot < editors.Length; slot++)
-            {
-                var editor = editors[slot];
-                tabs.TabPages[slot].Text = "放送 " + (slot + 1) +
-                    (editor.HasDays ? "" : "（停止）");
-            }
+                tabs.TabPages[slot].Text = "放送" + (slot + 1) + (editors[slot].HasDays ? "" : "（停止）");
         }
 
         private void SaveSettings()
@@ -161,7 +171,7 @@ namespace Night2155
             private readonly CheckBox advance;
             private readonly ComboBox advanceLead;
             private readonly ComboBox character;
-            private readonly MascotPreview preview;
+            private readonly Label timingHint;
             public event Action Changed;
 
             private int EndMinutes { get { return (int)endClock.Value.TimeOfDay.TotalMinutes; } }
@@ -169,62 +179,81 @@ namespace Night2155
             private int OverdueDelay { get { return ScheduleSettings.MinOverdueDelay + overdueDelay.SelectedIndex * ScheduleSettings.MinuteStep; } }
             public bool HasDays { get { return SelectedDays() != 0; } }
 
-            public ScheduleEditor(ScheduleSettings settings)
+            public ScheduleEditor(ScheduleSettings settings, Action<BroadcastKind, ScheduleSettings> playPreview)
             {
                 Dock = DockStyle.Fill;
-                var columns = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(8) };
-                columns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 69));
-                columns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 31));
-                Controls.Add(columns);
-                var content = new TableLayoutPanel {
-                    Dock = DockStyle.Fill, ColumnCount = 1, AutoSize = true
-                };
-                columns.Controls.Add(content, 0, 0);
-                preview = new MascotPreview(settings.Character) { Dock = DockStyle.Fill, Margin = new Padding(8, 0, 0, 0) };
-                columns.Controls.Add(preview, 1, 0);
-                var selector = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 8) };
-                selector.Controls.Add(new Label { Text = "キャラクター", AutoSize = true, Margin = new Padding(3, 8, 5, 0) });
+                var sections = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(1, 5, 1, 1) };
+                sections.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                sections.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                Controls.Add(sections);
+
+                var appearance = Section(sections, 0);
+                appearance.ColumnCount = 2;
+                appearance.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 109));
+                appearance.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                appearance.Controls.Add(FieldLabel("キャラクター"), 0, 0);
                 character = new ComboBox {
                     Name = "MascotCharacter", AccessibleName = "キャラクター", DropDownStyle = ComboBoxStyle.DropDownList,
-                    DrawMode = DrawMode.OwnerDrawFixed, Width = 176, ItemHeight = 26
+                    DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 28
                 };
                 foreach (MascotCharacter option in Enum.GetValues(typeof(MascotCharacter)))
                     character.Items.Add(MascotArt.Name(option));
                 character.SelectedIndex = (int)settings.Character;
                 character.DrawItem += DrawCharacterOption;
-                character.SelectedIndexChanged += delegate {
-                    preview.Character = (MascotCharacter)character.SelectedIndex;
-                    preview.Invalidate();
+                appearance.Controls.Add(FrameInput(character, 251), 1, 0);
+                appearance.Controls.Add(FieldLabel("お試し再生"), 0, 1);
+                var playback = new FlowLayoutPanel {
+                    AutoSize = true, WrapContents = false, Margin = new Padding(0, 7, 0, 0), Anchor = AnchorStyles.Left
                 };
-                selector.Controls.Add(character);
-                content.Controls.Add(selector);
-                content.Controls.Add(new Label { Text = "終了通知を出す曜日", AutoSize = true });
-                var days = new TableLayoutPanel {
-                    AutoSize = true, ColumnCount = 4, RowCount = 2, Margin = new Padding(0, 2, 0, 8)
+                AddPreview(playback, "そろそろ準備", BroadcastKind.Advance, playPreview);
+                AddPreview(playback, "おしまいの時間", BroadcastKind.End, playPreview);
+                AddPreview(playback, "時間すぎたよ", BroadcastKind.Overdue, playPreview);
+                appearance.Controls.Add(playback, 1, 1);
+
+                var timing = Section(sections, 1);
+                var heading = Heading("放送時刻", 12);
+                heading.Margin = new Padding(0, 0, 0, 4);
+                timing.Controls.Add(heading, 0, 0);
+                var columns = new TableLayoutPanel {
+                    Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, Margin = new Padding(0)
                 };
-                string[] labels = { "日曜", "月曜", "火曜", "水曜", "木曜", "金曜", "土曜" };
+                columns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
+                columns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
+                timing.Controls.Add(columns, 0, 1);
+
+                var date = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Margin = new Padding(0), Anchor = AnchorStyles.Left | AnchorStyles.Top };
+                columns.Controls.Add(date, 0, 0);
+                date.Controls.Add(FieldLabel("終了時刻"), 0, 0);
+                endClock = new DateTimePicker {
+                    AccessibleName = "終了時刻", Format = DateTimePickerFormat.Custom, CustomFormat = "HH:mm",
+                    ShowUpDown = true, Value = DateTime.Today.AddMinutes(settings.EndMinutes)
+                };
+                date.Controls.Add(FrameInput(endClock, 106), 1, 0);
+                date.Controls.Add(FieldLabel("曜日"), 0, 1);
+                var days = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
+                date.Controls.Add(days, 1, 1);
+                string[] labels = { "日", "月", "火", "水", "木", "金", "土" };
                 for (int offset = 1; offset <= 7; offset++)
                 {
                     int day = offset % 7;
-                    var checkbox = new CheckBox {
-                        Text = labels[day], AutoSize = true, Checked = settings.RunsOn((DayOfWeek)day),
-                        Margin = new Padding(3, 3, 8, 3)
+                    string label = labels[day];
+                    var checkbox = new ScheduleCheckBox(label, settings.RunsOn((DayOfWeek)day), true) {
+                        Name = "Weekday" + day, AccessibleName = label + "曜日"
                     };
                     weekdays[day] = checkbox;
-                    days.Controls.Add(checkbox, (offset - 1) % 4, (offset - 1) / 4);
+                    days.Controls.Add(checkbox);
                 }
-                content.Controls.Add(days);
 
-                var times = new TableLayoutPanel { AutoSize = true, ColumnCount = 2 };
-                endClock = AddTimePicker(times, "終了通知の時刻", settings.EndMinutes, 0);
-                content.Controls.Add(times);
-
-                content.Controls.Add(AddOffsetRow("Advance", "予告を表示する", "分前",
-                    ScheduleSettings.MinLead, ScheduleSettings.MaxLead, settings.LeadMinutes, settings.AdvanceEnabled,
-                    out advance, out advanceLead));
-                content.Controls.Add(AddOffsetRow("Overdue", "警告を表示する", "分後",
-                    ScheduleSettings.MinOverdueDelay, ScheduleSettings.MaxOverdueDelay, settings.OverdueDelay,
-                    settings.OverdueEnabled, out overdue, out overdueDelay));
+                var offsets = new TableLayoutPanel {
+                    AutoSize = true, ColumnCount = 2, Margin = new Padding(0), Anchor = AnchorStyles.Left | AnchorStyles.Top
+                };
+                columns.Controls.Add(offsets, 1, 0);
+                AddOffsetRow(offsets, 0, "Advance", "予告する", "分前", ScheduleSettings.MinLead,
+                    ScheduleSettings.MaxLead, settings.LeadMinutes, settings.AdvanceEnabled, out advance, out advanceLead);
+                AddOffsetRow(offsets, 1, "Overdue", "警告する", "分後", ScheduleSettings.MinOverdueDelay,
+                    ScheduleSettings.MaxOverdueDelay, settings.OverdueDelay, settings.OverdueEnabled, out overdue, out overdueDelay);
+                timingHint = new Label { AutoSize = true, ForeColor = ScheduleTheme.Text, Margin = new Padding(0, 3, 0, 0) };
+                timing.Controls.Add(timingHint, 0, 2);
 
                 endClock.ValueChanged += delegate { RefreshStatus(); };
                 advance.CheckedChanged += delegate { RefreshStatus(); };
@@ -236,39 +265,80 @@ namespace Night2155
                 RefreshStatus();
             }
 
-            private static Control AddOffsetRow(string name, string label, string suffix, int minimum, int maximum,
-                int value, bool enabled, out CheckBox toggle, out ComboBox dropdown)
+            private static TableLayoutPanel Section(TableLayoutPanel parent, int row)
             {
-                var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-                var check = new CheckBox {
-                    Name = name + "Enabled", Text = label, AutoSize = true,
-                    Checked = enabled, Margin = new Padding(3, 5, 12, 3)
+                var frame = new SchedulePanel {
+                    AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    Padding = new Padding(13, 11, 13, 11), Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 7)
                 };
+                var content = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Top, ColumnCount = 1 };
+                frame.Controls.Add(content);
+                parent.Controls.Add(frame, 0, row);
+                return content;
+            }
+
+            private static Label FieldLabel(string text)
+            {
+                return new Label { Text = text, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 11, 0) };
+            }
+
+            private static Panel FrameInput(Control control, int width)
+            {
+                var list = control as ComboBox;
+                if (list != null)
+                {
+                    list.FlatStyle = FlatStyle.Flat;
+                    list.BackColor = ScheduleTheme.Input;
+                    list.ForeColor = ScheduleTheme.Text;
+                }
+                var picker = control as DateTimePicker;
+                if (picker != null)
+                {
+                    picker.CalendarMonthBackground = ScheduleTheme.Input;
+                    picker.CalendarForeColor = ScheduleTheme.Text;
+                }
+                var frame = new SchedulePanel {
+                    Width = width, Height = Math.Max(30, Math.Max(control.Height, control.GetPreferredSize(Size.Empty).Height) + 5),
+                    Anchor = AnchorStyles.Left, Margin = new Padding(0, 1, 0, 1), Padding = new Padding(6, 2, 6, 2),
+                    FillColor = ScheduleTheme.Input
+                };
+                control.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+                frame.Controls.Add(control);
+                frame.Resize += delegate {
+                    control.SetBounds(frame.Padding.Left, (frame.ClientSize.Height - control.Height) / 2,
+                        Math.Max(1, frame.ClientSize.Width - frame.Padding.Horizontal), control.Height);
+                };
+                control.SetBounds(frame.Padding.Left, (frame.ClientSize.Height - control.Height) / 2,
+                    width - frame.Padding.Horizontal, control.Height);
+                return frame;
+            }
+
+            private void AddPreview(FlowLayoutPanel row, string label, BroadcastKind kind, Action<BroadcastKind, ScheduleSettings> play)
+            {
+                var button = new ScheduleButton(label, 171, ScheduleButtonKind.Play) {
+                    Name = "Preview" + kind, AccessibleName = label + "をお試し再生", Enabled = play != null
+                };
+                if (play != null)
+                    button.Click += delegate { play(kind, ReadSettings()); };
+                row.Controls.Add(button);
+            }
+
+            private static void AddOffsetRow(TableLayoutPanel parent, int row, string name, string label, string suffix,
+                int minimum, int maximum, int value, bool enabled, out CheckBox toggle, out ComboBox dropdown)
+            {
+                var check = new ScheduleCheckBox(label, enabled) { Name = name + "Enabled", Anchor = AnchorStyles.Left };
                 var list = new ComboBox {
                     Name = name + "Offset", AccessibleName = "終了の何" + suffix + "に" + label,
-                    DropDownStyle = ComboBoxStyle.DropDownList, Width = 92, Enabled = enabled
+                    DropDownStyle = ComboBoxStyle.DropDownList, Enabled = enabled
                 };
                 for (int minutes = minimum; minutes <= maximum; minutes += ScheduleSettings.MinuteStep)
                     list.Items.Add(minutes + suffix);
                 list.SelectedIndex = (value - minimum) / ScheduleSettings.MinuteStep;
                 check.CheckedChanged += delegate { list.Enabled = check.Checked; };
-                row.Controls.Add(check);
-                row.Controls.Add(new Label { Text = "終了の", AutoSize = true, Margin = new Padding(0, 6, 0, 0) });
-                row.Controls.Add(list);
+                parent.Controls.Add(check, 0, row);
+                parent.Controls.Add(FrameInput(list, 112), 1, row);
                 toggle = check;
                 dropdown = list;
-                return row;
-            }
-
-            private static DateTimePicker AddTimePicker(TableLayoutPanel parent, string label, int minutes, int row)
-            {
-                parent.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, 0, row);
-                var picker = new DateTimePicker {
-                    AccessibleName = label, Format = DateTimePickerFormat.Custom, CustomFormat = "HH:mm",
-                    ShowUpDown = true, Value = DateTime.Today.AddMinutes(minutes), Width = 90
-                };
-                parent.Controls.Add(picker, 1, row);
-                return picker;
             }
 
             private void DrawCharacterOption(object sender, DrawItemEventArgs e)
@@ -276,12 +346,11 @@ namespace Night2155
                 e.DrawBackground();
                 if (e.Index < 0) return;
                 Rectangle text = e.Bounds;
-                text.X += 32;
-                text.Width -= 32;
-                MascotArt.DrawPortrait(e.Graphics, new RectangleF(e.Bounds.X + 3, e.Bounds.Y, 25, e.Bounds.Height),
+                text.X += 34;
+                text.Width -= 34;
+                MascotArt.DrawPortrait(e.Graphics, new RectangleF(e.Bounds.X + 3, e.Bounds.Y, 27, e.Bounds.Height),
                     (MascotCharacter)e.Index, BroadcastKind.Advance);
-                TextRenderer.DrawText(e.Graphics, character.Items[e.Index].ToString(), Font, text, e.ForeColor,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                ScheduleTheme.DrawText(e.Graphics, character.Items[e.Index].ToString(), Font, text, e.ForeColor, true);
                 e.DrawFocusRectangle();
             }
 
@@ -297,12 +366,11 @@ namespace Night2155
             private void RefreshStatus()
             {
                 if (HasDays && advance.Checked && EndMinutes < LeadMinutes)
-                    preview.Hint = "予告は終了日の前日";
+                    timingHint.Text = "予告は終了日の前日";
                 else if (HasDays && overdue.Checked && EndMinutes + OverdueDelay >= 1440)
-                    preview.Hint = "警告は終了日の翌日";
+                    timingHint.Text = "警告は終了日の翌日";
                 else
-                    preview.Hint = "";
-                preview.Invalidate();
+                    timingHint.Text = "";
                 if (Changed != null)
                     Changed();
             }
@@ -311,34 +379,6 @@ namespace Night2155
             {
                 return new ScheduleSettings(SelectedDays(), EndMinutes, advance.Checked, LeadMinutes,
                     overdue.Checked, OverdueDelay, (MascotCharacter)character.SelectedIndex);
-            }
-        }
-
-        private sealed class MascotPreview : Control
-        {
-            public MascotCharacter Character { get; set; }
-            public string Hint { get; set; }
-
-            public MascotPreview(MascotCharacter character)
-            {
-                Character = character;
-                BackColor = MascotArt.Sky;
-                DoubleBuffered = true;
-                TabStop = false;
-            }
-
-            protected override void OnPaint(PaintEventArgs e)
-            {
-                base.OnPaint(e);
-                int extra = String.IsNullOrEmpty(Hint) ? 0 : 22;
-                var view = new RectangleF(8, 8, Math.Max(1, Width - 16), Math.Max(1, Height - 35 - extra));
-                MascotArt.Draw(e.Graphics, view, Character, BroadcastKind.Advance);
-                TextRenderer.DrawText(e.Graphics, MascotArt.Name(Character), Font,
-                    new Rectangle(0, Math.Max(0, Height - 28 - extra), Width, 25), MascotArt.Ink,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                if (extra != 0)
-                    TextRenderer.DrawText(e.Graphics, Hint, Font, new Rectangle(0, Height - 24, Width, 22),
-                        MascotArt.Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
         }
     }

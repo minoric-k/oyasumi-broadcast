@@ -26,7 +26,7 @@ public static class ScheduleDialogTests
 
     private static IEnumerable<CheckBox> Weekdays(Control tab)
     {
-        return Children(tab).OfType<CheckBox>().Where(day => day.Text.EndsWith("曜"));
+        return Children(tab).OfType<CheckBox>().Where(day => day.Name.StartsWith("Weekday", StringComparison.Ordinal));
     }
 
     private static void VerifyChoices(ComboBox list, int start, int count, string suffix)
@@ -43,9 +43,11 @@ public static class ScheduleDialogTests
         string directory = Path.Combine(Path.GetTempPath(), "oyasumi-dialog-" + Guid.NewGuid());
         string path = Path.Combine(directory, "schedules.ini");
         var startupChanges = new List<bool>();
+        var previews = new List<Tuple<int, BroadcastKind, ScheduleSettings>>();
         try
         {
-            using (var dialog = new ScheduleDialog(ScheduleSettings.Defaults(), path, false, true, false, startupChanges.Add))
+            using (var dialog = new ScheduleDialog(ScheduleSettings.Defaults(), path, false, true, false, startupChanges.Add,
+                playPreview: (slot, kind, draft) => previews.Add(Tuple.Create(slot, kind, draft))))
             {
                 dialog.Show();
                 Application.DoEvents();
@@ -64,7 +66,7 @@ public static class ScheduleDialogTests
                 tabs.SelectedIndex = 1;
                 var second = tabs.TabPages[1];
                 Named<ComboBox>(second, "MascotCharacter").SelectedItem = "ねこさん";
-                Weekdays(second).Single(day => day.Text == "金曜").Checked = true;
+                Weekdays(second).Single(day => day.Text == "金").Checked = true;
                 Children(second).OfType<DateTimePicker>().Single().Value = DateTime.Today.AddMinutes(10);
                 var advance = Named<CheckBox>(second, "AdvanceEnabled");
                 var lead = Named<ComboBox>(second, "AdvanceOffset");
@@ -83,10 +85,36 @@ public static class ScheduleDialogTests
                 tabs.SelectedIndex = 2;
                 var third = tabs.TabPages[2];
                 Named<ComboBox>(third, "MascotCharacter").SelectedItem = "ひよこさん";
-                Weekdays(third).Single(day => day.Text == "日曜").Checked = true;
+                Weekdays(third).Single(day => day.Text == "日").Checked = true;
                 Named<CheckBox>(third, "AdvanceEnabled").Checked = false;
                 if (Named<ComboBox>(third, "AdvanceOffset").Enabled)
                     throw new Exception("Turning advance off did not disable its dropdown");
+
+                var stages = new[] { BroadcastKind.Advance, BroadcastKind.End, BroadcastKind.Overdue };
+                var labels = new[] { "そろそろ準備", "おしまいの時間", "時間すぎたよ" };
+                for (int slot = 0; slot < tabs.TabCount; slot++)
+                {
+                    tabs.SelectedIndex = slot;
+                    for (int index = 0; index < stages.Length; index++)
+                    {
+                        var button = Named<Button>(tabs.TabPages[slot], "Preview" + stages[index]);
+                        if (button.Text != labels[index] || !button.Visible || !button.Parent.ClientRectangle.Contains(button.Bounds))
+                            throw new Exception("A preview button is missing or clipped");
+                        button.PerformClick();
+                    }
+                }
+                if (previews.Count != 9 || File.Exists(path) || !dialog.Visible || startupChanges.Count != 0)
+                    throw new Exception("Previewing should keep the dialog open with unsaved settings");
+                for (int index = 0; index < previews.Count; index++)
+                {
+                    var preview = previews[index];
+                    if (preview.Item1 != index / 3 || preview.Item2 != stages[index % 3] ||
+                        preview.Item3.Character != (MascotCharacter)(index / 3))
+                        throw new Exception("A preview did not use the selected slot, stage, and draft mascot");
+                }
+                if (previews[3].Item3.EndMinutes != 10 || previews[3].Item3.LeadMinutes != 20 ||
+                    previews[3].Item3.OverdueDelay != 25 || previews[6].Item3.AdvanceEnabled)
+                    throw new Exception("Previews must use the current fields and work for disabled stages");
 
                 startup.Checked = false;
                 idle.Checked = true;
@@ -113,7 +141,7 @@ public static class ScheduleDialogTests
                 tabs.SelectedIndex = 1;
                 var second = tabs.TabPages[1];
                 var startup = Children(reopened).OfType<CheckBox>().Single(box => box.Text.StartsWith("Windows"));
-                if (Weekdays(second).Single(day => day.Checked).Text != "金曜" ||
+                if (Weekdays(second).Single(day => day.Checked).Text != "金" ||
                     (string)Named<ComboBox>(second, "AdvanceOffset").SelectedItem != "20分前" ||
                     (string)Named<ComboBox>(second, "OverdueOffset").SelectedItem != "25分後" ||
                     (string)Named<ComboBox>(second, "MascotCharacter").SelectedItem != "ねこさん" ||
@@ -131,7 +159,7 @@ public static class ScheduleDialogTests
         }
         VerifyDeadline(BroadcastKind.End);
         VerifyDeadline(BroadcastKind.Overdue);
-        Console.WriteLine("Settings save and reload, dropdowns, and automatic dismissal passed.");
+        Console.WriteLine("Settings save and reload, all nine draft previews, dropdowns, and automatic dismissal passed.");
     }
 
     private static void VerifyDeadline(BroadcastKind kind)

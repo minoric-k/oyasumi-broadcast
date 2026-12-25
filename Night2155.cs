@@ -108,6 +108,7 @@ namespace Night2155 {
  public sealed class NightContext : ApplicationContext {
   readonly NotifyIcon tray;
   readonly Icon trayIcon;
+  readonly ContextMenuStrip trayMenu;
   readonly System.Windows.Forms.Timer timer;
   readonly bool sound, previewOnly;
   readonly string version, root;
@@ -122,7 +123,9 @@ namespace Night2155 {
   string offeredVersion, downloadedVersion;
   bool installingUpdate, manualCheck;
   bool closing = false;
-  bool editingSettings, settingsLoadFailed, launchAtSignIn, startupRegistrationFailed, waitWhenIdle;
+  bool settingsLoadFailed, launchAtSignIn, startupRegistrationFailed, waitWhenIdle;
+  bool exitAfterSettings;
+  ScheduleDialog settingsDialog;
   public string RestartScript { get; private set; }
   public NightContext(bool enableSound, int previewMode, string version, string root,
                       bool launchAtSignIn, Action<bool> configureStartup, MascotCharacter? previewCharacter = null) {
@@ -149,24 +152,25 @@ namespace Night2155 {
     try { configureStartup(true); }
     catch (Exception) { startupRegistrationFailed = true; }
    }
-   ContextMenuStrip menu = new ContextMenuStrip();
-   menu.Items.Add("放送の設定…", null, delegate { EditSettings(); });
-   menu.Items.Add(PreviewMenu("予告を試写", BroadcastKind.Advance));
-   menu.Items.Add(PreviewMenu("終了通知を試写", BroadcastKind.End));
-   menu.Items.Add(PreviewMenu("警告を試写", BroadcastKind.Overdue));
-   menu.Items.Add(PreviewByCharacterMenu());
-   menu.Items.Add(new ToolStripSeparator());
+   trayMenu = new ContextMenuStrip();
+   trayMenu.Items.Add("放送の設定…", null, delegate { EditSettings(); });
    updateItem = new ToolStripMenuItem("更新を確認");
    updateItem.Click += delegate {
     if (downloadedVersion != null) Notify("保存済みの更新は、次回の起動時に反映します。");
     else if (offeredVersion == null) BeginUpdate(null, true);
     else ConfirmUpdate();
    };
-   menu.Items.Add(updateItem);
-   menu.Items.Add("常駐を終了", null, delegate { ExitThread(); });
+   trayMenu.Items.Add(updateItem);
+   trayMenu.Items.Add("常駐を終了", null, delegate {
+    if (settingsDialog == null) ExitThread();
+    else {
+     exitAfterSettings = true;
+     settingsDialog.Close();
+    }
+   });
    trayIcon = MascotArt.LoadIcon(root);
-   tray = new NotifyIcon { Icon = trayIcon, Text = "おやすみ放送局 v" + version, ContextMenuStrip = menu, Visible = true };
-   tray.DoubleClick += delegate { ShowPreview(0, BroadcastKind.Advance); };
+   tray = new NotifyIcon { Icon = trayIcon, Text = "おやすみ放送局 v" + version, ContextMenuStrip = trayMenu, Visible = true };
+   tray.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) EditSettings(); };
    tray.BalloonTipClicked += delegate { ConfirmUpdate(); };
    timer = new System.Windows.Forms.Timer { Interval = 1000 };
    timer.Tick += delegate { CheckTime(); CheckUpdateTask(); };
@@ -175,7 +179,7 @@ namespace Night2155 {
   void CheckTime() {
    DateTime now = DateTime.Now;
    if (activeBroadcast != null && now >= activeBroadcast.ExpiresAt) CloseWindows();
-   if (editingSettings || !WindowsActivity.MayShow(waitWhenIdle)) return;
+   if (settingsDialog != null || !WindowsActivity.MayShow(waitWhenIdle)) return;
    queue.Collect(now, settings);
    PendingBroadcast next = windows.Count == 0 ? queue.TakeNext() : queue.TakeEscalation(activeBroadcast);
    if (next != null) {
@@ -183,38 +187,24 @@ namespace Night2155 {
     activeBroadcast = next;
    }
   }
-  ToolStripMenuItem PreviewMenu(string label, BroadcastKind kind) {
-   var menu = new ToolStripMenuItem(label);
-   for (int slot = 0; slot < settings.Length; slot++) {
-    int selected = slot;
-    menu.DropDownItems.Add("放送 " + (slot + 1), null, delegate { ShowPreview(selected, kind); });
-   }
-   return menu;
-  }
-  ToolStripMenuItem PreviewByCharacterMenu() {
-   var menu = new ToolStripMenuItem("キャラクターで試写");
-   foreach (MascotCharacter character in Enum.GetValues(typeof(MascotCharacter))) {
-    var selected = character;
-    var child = new ToolStripMenuItem(MascotArt.Name(character));
-    child.DropDownItems.Add("予告", null, delegate { ShowPreview(0, BroadcastKind.Advance, selected); });
-    child.DropDownItems.Add("終了", null, delegate { ShowPreview(0, BroadcastKind.End, selected); });
-    child.DropDownItems.Add("警告", null, delegate { ShowPreview(0, BroadcastKind.Overdue, selected); });
-    menu.DropDownItems.Add(child);
-   }
-   return menu;
-  }
   void ShowPreview(int slot, BroadcastKind kind, MascotCharacter? previewCharacter = null) {
-   ScheduleSettings setting = settings[slot];
+   ShowPreview(slot, kind, settings[slot], previewCharacter);
+  }
+  void ShowPreview(int slot, BroadcastKind kind, ScheduleSettings setting, MascotCharacter? previewCharacter) {
    DateTime now = DateTime.Now;
    ShowBroadcast(slot, kind, true, setting, now.AddMinutes(setting.LeadMinutes),
-                 now.AddMinutes(ScheduleSettings.NoticeValidityMinutes), previewCharacter);
+                 now.AddMinutes(ScheduleSettings.NoticeValidityMinutes), previewCharacter, settingsDialog);
   }
   void EditSettings() {
-   if (editingSettings) return;
-   editingSettings = true;
+   if (settingsDialog != null) {
+    if (windows.Count == 0) settingsDialog.Activate();
+    return;
+   }
    try {
     using (var dialog = new ScheduleDialog(settings, ScheduleStore.UserPath, settingsLoadFailed, launchAtSignIn,
-                                            startupRegistrationFailed, configureStartup, trayIcon, waitWhenIdle)) {
+                                            startupRegistrationFailed, configureStartup, trayIcon, waitWhenIdle,
+                                            (slot, kind, draft) => ShowPreview(slot, kind, draft, null))) {
+     settingsDialog = dialog;
      if (dialog.ShowDialog() == DialogResult.OK) {
       settings = dialog.SavedSettings;
       waitWhenIdle = dialog.WaitWhenIdle;
@@ -223,7 +213,12 @@ namespace Night2155 {
       settingsLoadFailed = false;
      }
     }
-   } finally { editingSettings = false; }
+   } finally {
+    settingsDialog = null;
+    // A settings preview owns no scheduled notification and ends with its settings window.
+    if (activeBroadcast == null) CloseWindows();
+    if (exitAfterSettings) ExitThread();
+   }
   }
   static bool ValidVersion(string value) {
    return value != null && Regex.IsMatch(value, @"\A[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(-preview\.[1-9][0-9]{0,4})?\z");
@@ -254,7 +249,7 @@ namespace Night2155 {
    updateTask = Task.Run(() => RunUpdater(requestedVersion));
   }
   void ConfirmUpdate() {
-   if (offeredVersion == null || updateTask != null || editingSettings) return;
+   if (offeredVersion == null || updateTask != null || settingsDialog != null) return;
    if (windows.Count > 0) {
     Notify("放送を閉じてから、通知領域の「更新する」を選んでください。");
     return;
@@ -264,7 +259,7 @@ namespace Night2155 {
     BeginUpdate(offeredVersion, true);
   }
   void CheckUpdateTask() {
-   if (editingSettings) return;
+   if (settingsDialog != null) return;
    if (updateTask == null) {
     if (downloadedVersion == null && DateTime.UtcNow >= nextUpdateCheck && windows.Count == 0) BeginUpdate(null, false);
     return;
@@ -321,12 +316,13 @@ namespace Night2155 {
    } finally { closing = false; }
   }
   void ShowBroadcast(int slot, BroadcastKind kind, bool preview, ScheduleSettings setting, DateTime endAt, DateTime expiresAt,
-                     MascotCharacter? previewCharacter = null) {
+                     MascotCharacter? previewCharacter = null, Form owner = null) {
    CloseWindows();
    var playback = new Stopwatch();
    foreach (Screen screen in Screen.AllScreens) {
     Broadcast w = new Broadcast(screen, slot, kind, preview, setting, endAt, expiresAt, Dismiss, playback, previewCharacter);
-    windows.Add(w); w.Show();
+    windows.Add(w);
+    if (owner == null) w.Show(); else w.Show(owner);
    }
    playback.Start();
    foreach (Broadcast w in windows) { if (w.IsPrimary) { w.Activate(); w.FocusButton(); break; } }
@@ -336,6 +332,7 @@ namespace Night2155 {
    timer.Stop();
    CloseWindows();
    if (tray != null) { tray.Visible = false; tray.Dispose(); }
+   if (trayMenu != null) trayMenu.Dispose();
    if (trayIcon != null) trayIcon.Dispose();
    timer.Dispose();
    base.ExitThreadCore();
