@@ -16,6 +16,11 @@ public static class ScheduleDialogTests
         }
     }
 
+    private static IEnumerable<CheckBox> Weekdays(Control tab)
+    {
+        return Children(tab).OfType<CheckBox>().Where(day => day.Text.EndsWith("曜"));
+    }
+
     public static void Run()
     {
         string directory = Path.Combine(Path.GetTempPath(), "oyasumi-dialog-" + Guid.NewGuid());
@@ -32,13 +37,13 @@ public static class ScheduleDialogTests
                 var startup = Children(dialog).OfType<CheckBox>().Single(box => box.Text.StartsWith("Windows"));
                 var save = Children(dialog).OfType<Button>().Single(button => button.Text == "保存");
                 if (tabs.TabPages.Count != 3 || !startup.Checked ||
-                    Children(tabs.TabPages[0]).OfType<CheckBox>().Any(day => !day.Checked) ||
-                    Children(tabs.TabPages[1]).OfType<CheckBox>().Any(day => day.Checked) ||
-                    Children(tabs.TabPages[2]).OfType<CheckBox>().Any(day => day.Checked))
+                    Weekdays(tabs.TabPages[0]).Any(day => !day.Checked) ||
+                    Weekdays(tabs.TabPages[1]).Any(day => day.Checked) ||
+                    Weekdays(tabs.TabPages[2]).Any(day => day.Checked))
                     throw new Exception("Incorrect schedule or startup defaults");
 
                 tabs.SelectedIndex = 1;
-                var days = Children(tabs.TabPages[1]).OfType<CheckBox>().ToArray();
+                var days = Weekdays(tabs.TabPages[1]).ToArray();
                 var clocks = Children(tabs.TabPages[1]).OfType<DateTimePicker>().ToArray();
                 days.Single(day => day.Text == "金曜").Checked = true;
                 clocks[0].Value = DateTime.Today.AddHours(23).AddMinutes(55);
@@ -46,15 +51,24 @@ public static class ScheduleDialogTests
                 if (save.Enabled)
                     throw new Exception("The settings window accepted simultaneous notification times");
                 clocks[1].Value = DateTime.Today.AddMinutes(10);
+                var overdue = Children(tabs.TabPages[1]).OfType<CheckBox>().Single(box => box.Name == "OverdueEnabled");
+                var delay = Children(tabs.TabPages[1]).OfType<NumericUpDown>().Single();
+                if (overdue.Checked || delay.Enabled || delay.Value != 15)
+                    throw new Exception("Overdue warning should be disabled with a 15-minute default");
+                overdue.Checked = true;
+                if (!delay.Enabled)
+                    throw new Exception("The warning delay should be editable when enabled");
+                delay.Value = 25;
 
                 tabs.SelectedIndex = 2;
-                Children(tabs.TabPages[2]).OfType<CheckBox>().Single(day => day.Text == "日曜").Checked = true;
+                Weekdays(tabs.TabPages[2]).Single(day => day.Text == "日曜").Checked = true;
                 startup.Checked = false;
                 save.PerformClick();
                 var stored = Night2155.ScheduleStore.Load(path);
                 if (dialog.DialogResult != DialogResult.OK || !stored[0].Matches(Night2155.ScheduleSettings.Default) ||
                     stored[1].Days != (1 << (int)DayOfWeek.Friday) || stored[1].WarningMinutes != 1435 ||
-                    stored[1].EndMinutes != 10 || stored[2].Days != 1 ||
+                    stored[1].EndMinutes != 10 || !stored[1].OverdueEnabled || stored[1].OverdueDelay != 25 ||
+                    stored[2].Days != 1 || stored[2].OverdueEnabled ||
                     dialog.LaunchAtSignIn || !startupChanges.SequenceEqual(new[] { false }))
                     throw new Exception("The settings window did not save the three independent schedules and startup choice");
             }
@@ -65,11 +79,13 @@ public static class ScheduleDialogTests
                 Application.DoEvents();
                 var tabs = Children(reopened).OfType<TabControl>().Single();
                 tabs.SelectedIndex = 1;
-                var selected = Children(tabs.TabPages[1]).OfType<CheckBox>().Single(day => day.Checked);
+                var selected = Weekdays(tabs.TabPages[1]).Single(day => day.Checked);
                 var clocks = Children(tabs.TabPages[1]).OfType<DateTimePicker>().ToArray();
                 var startup = Children(reopened).OfType<CheckBox>().Single(box => box.Text.StartsWith("Windows"));
                 if (selected.Text != "金曜" || clocks[0].Value.TimeOfDay.TotalMinutes != 1435 ||
-                    clocks[1].Value.TimeOfDay.TotalMinutes != 10 || startup.Checked)
+                    clocks[1].Value.TimeOfDay.TotalMinutes != 10 || startup.Checked ||
+                    !Children(tabs.TabPages[1]).OfType<CheckBox>().Single(box => box.Name == "OverdueEnabled").Checked ||
+                    Children(tabs.TabPages[1]).OfType<NumericUpDown>().Single().Value != 25)
                     throw new Exception("The settings window did not reload the saved values");
                 startup.Checked = true;
                 Children(reopened).OfType<Button>().Single(button => button.Text == "保存").PerformClick();

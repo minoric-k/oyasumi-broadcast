@@ -44,7 +44,7 @@ Write-Host 'Startup shortcut installed and removed successfully.'
 Add-Type -Path (Join-Path $PSScriptRoot 'WindowsPreview.cs')
 [void][WindowsPreview]::SetProcessDPIAware()
 Add-Type -AssemblyName System.Windows.Forms
-foreach ($mode in '2155', '2200') {
+foreach ($mode in '2155', '2200', 'Overdue') {
     $preview = Start-Process -FilePath $powershell -WindowStyle Hidden -PassThru `
         -ArgumentList ($appArgs + @('-Preview', $mode, '-Silent'))
     try {
@@ -90,7 +90,7 @@ function Test-Resident([bool]$ExpectStartup) {
                 $received = Get-Content -LiteralPath $checkFile -Raw -ErrorAction SilentlyContinue
                 if ($received -and $received.Trim() -ceq "Check $version") { break }
             }
-            foreach ($mode in '2155', '2200') {
+            foreach ($mode in '2155', '2200', 'Overdue') {
                 $window = [WindowsPreview]::Find($resident.Id, $mode)
                 if ($window -ne [IntPtr]::Zero) { [WindowsPreview]::PressEscape($window) }
             }

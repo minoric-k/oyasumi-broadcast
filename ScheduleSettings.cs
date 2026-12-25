@@ -8,14 +8,19 @@ namespace Night2155
     {
         public const int AllDays = 0x7f;
         public const int SlotCount = 3;
+        public const int DefaultOverdueDelay = 15;
+        public const int MaxOverdueDelay = 180;
         public static readonly ScheduleSettings Default = new ScheduleSettings(AllDays, 21 * 60 + 55, 22 * 60);
         public int Days { get; private set; }
         public int WarningMinutes { get; private set; }
         public int EndMinutes { get; private set; }
+        public bool OverdueEnabled { get; private set; }
+        public int OverdueDelay { get; private set; }
         public bool EndsNextDay { get { return EndMinutes < WarningMinutes; } }
         public int LeadMinutes { get { return (EndMinutes - WarningMinutes + 1440) % 1440; } }
 
-        public ScheduleSettings(int days, int warningMinutes, int endMinutes)
+        public ScheduleSettings(int days, int warningMinutes, int endMinutes,
+            bool overdueEnabled = false, int overdueDelay = DefaultOverdueDelay)
         {
             if (days < 0 || days > AllDays)
                 throw new ArgumentOutOfRangeException("days");
@@ -23,10 +28,14 @@ namespace Night2155
                 throw new ArgumentOutOfRangeException("warningMinutes");
             if (endMinutes < 0 || endMinutes >= 1440 || endMinutes == warningMinutes)
                 throw new ArgumentOutOfRangeException("endMinutes");
+            if (overdueDelay < 1 || overdueDelay > MaxOverdueDelay)
+                throw new ArgumentOutOfRangeException("overdueDelay");
 
             Days = days;
             WarningMinutes = warningMinutes;
             EndMinutes = endMinutes;
+            OverdueEnabled = overdueEnabled;
+            OverdueDelay = overdueDelay;
         }
 
         public static ScheduleSettings[] Defaults()
@@ -37,7 +46,8 @@ namespace Night2155
 
         public bool Matches(ScheduleSettings other)
         {
-            return Days == other.Days && WarningMinutes == other.WarningMinutes && EndMinutes == other.EndMinutes;
+            return Days == other.Days && WarningMinutes == other.WarningMinutes && EndMinutes == other.EndMinutes &&
+                OverdueEnabled == other.OverdueEnabled && OverdueDelay == other.OverdueDelay;
         }
 
         public bool RunsOn(DayOfWeek day)
@@ -55,6 +65,20 @@ namespace Night2155
         public DateTime EndAt(DateTime broadcastDay)
         {
             return broadcastDay.Date.AddMinutes(WarningMinutes + LeadMinutes);
+        }
+
+        public DateTime OverdueAt(DateTime day)
+        {
+            return EndAt(day).AddMinutes(OverdueDelay);
+        }
+
+        public DateTime AvailableUntil(DateTime day, BroadcastKind kind)
+        {
+            DateTime nextDay = day.AddDays(1);
+            DateTime cutoff = EndsNextDay ? nextDay.AddMinutes(WarningMinutes) : nextDay;
+            if (kind == BroadcastKind.Overdue && OverdueAt(day) >= cutoff)
+                return OverdueAt(day).Date.AddDays(1);
+            return cutoff;
         }
 
         public static string FormatTime(int minutes)
@@ -87,29 +111,42 @@ namespace Night2155
                 catch (DirectoryNotFoundException) { return settings; }
                 if (lines.Length != 3)
                     throw new FormatException("Invalid legacy schedule settings.");
-                settings[0] = ReadSlot(lines, 0);
+                settings[0] = ReadSlot(lines, 0, false);
                 return settings;
             }
             catch (DirectoryNotFoundException) { return settings; }
 
-            if (lines.Length != settings.Length * 3)
+            bool hasOverdueSettings = lines.Length == settings.Length * 5;
+            int stride = hasOverdueSettings ? 5 : 3;
+            if (lines.Length != settings.Length * stride)
                 throw new FormatException("Invalid schedule settings.");
             for (int slot = 0; slot < settings.Length; slot++)
-                settings[slot] = ReadSlot(lines, slot * 3);
+                settings[slot] = ReadSlot(lines, slot * stride, hasOverdueSettings);
             return settings;
         }
 
-        private static ScheduleSettings ReadSlot(string[] lines, int offset)
+        private static ScheduleSettings ReadSlot(string[] lines, int offset, bool hasOverdueSettings)
         {
             int days;
             TimeSpan warning;
             TimeSpan end;
-            if (!lines[offset].StartsWith("days=", StringComparison.Ordinal) ||
-                !int.TryParse(lines[offset].Substring(5), NumberStyles.None, CultureInfo.InvariantCulture, out days) ||
+            if (!ReadNumber(lines[offset], "days=", out days) ||
                 !ReadTime(lines[offset + 1], "warning=", out warning) ||
                 !ReadTime(lines[offset + 2], "end=", out end))
                 throw new FormatException("Invalid schedule settings.");
-            return new ScheduleSettings(days, (int)warning.TotalMinutes, (int)end.TotalMinutes);
+            int enabled = 0;
+            int delay = ScheduleSettings.DefaultOverdueDelay;
+            if (hasOverdueSettings && (!ReadNumber(lines[offset + 3], "overdueEnabled=", out enabled) ||
+                (enabled != 0 && enabled != 1) || !ReadNumber(lines[offset + 4], "overdueDelay=", out delay)))
+                throw new FormatException("Invalid overdue settings.");
+            return new ScheduleSettings(days, (int)warning.TotalMinutes, (int)end.TotalMinutes, enabled == 1, delay);
+        }
+
+        private static bool ReadNumber(string line, string key, out int number)
+        {
+            number = 0;
+            return line.StartsWith(key, StringComparison.Ordinal) &&
+                int.TryParse(line.Substring(key.Length), NumberStyles.None, CultureInfo.InvariantCulture, out number);
         }
 
         private static bool ReadTime(string line, string key, out TimeSpan time)
@@ -133,6 +170,8 @@ namespace Night2155
                     lines.Add("days=" + slot.Days.ToString(CultureInfo.InvariantCulture));
                     lines.Add("warning=" + ScheduleSettings.FormatTime(slot.WarningMinutes));
                     lines.Add("end=" + ScheduleSettings.FormatTime(slot.EndMinutes));
+                    lines.Add("overdueEnabled=" + (slot.OverdueEnabled ? "1" : "0"));
+                    lines.Add("overdueDelay=" + slot.OverdueDelay.ToString(CultureInfo.InvariantCulture));
                 }
                 File.WriteAllLines(temporary, lines.ToArray());
                 if (File.Exists(path))

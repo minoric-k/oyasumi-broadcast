@@ -3,7 +3,7 @@
     [switch]$RemoveStartup,
     [switch]$Silent,
     [switch]$SkipUpdate,
-    [ValidateSet('2155','2200')][string]$Preview
+    [ValidateSet('2155','2200','Overdue')][string]$Preview
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -75,7 +75,8 @@ try {
     $sources = @('Night2155.cs','ScheduleSettings.cs','ScheduleDialog.cs','BroadcastQueue.cs') | ForEach-Object { Join-Path $root $_ }
     Add-Type -Path $sources -ReferencedAssemblies 'System.Windows.Forms.dll','System.Drawing.dll','System.dll'
     $previewMode = 0
-    if ($Preview) { $previewMode = [int]$Preview }
+    if ($Preview -eq 'Overdue') { $previewMode = 3 }
+    elseif ($Preview) { $previewMode = [int]$Preview }
     $appVersion = (Get-Content -LiteralPath (Join-Path $root 'VERSION') -Raw).Trim()
     $launchAtSignIn = !(Test-Path -LiteralPath $startupDisabled)
     $configureStartup = [Action[bool]] { param($enabled) Set-UserStartup $enabled }

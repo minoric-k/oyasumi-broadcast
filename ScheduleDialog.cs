@@ -39,7 +39,7 @@ namespace Night2155
 
             var content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, AutoSize = true };
             Controls.Add(content);
-            tabs = new TabControl { Size = new Size(510, 208), Margin = new Padding(0, 0, 0, 12) };
+            tabs = new TabControl { Size = new Size(510, 245), Margin = new Padding(0, 0, 0, 12) };
             save = new Button { Text = "保存", AutoSize = true };
             for (int slot = 0; slot < editors.Length; slot++)
             {
@@ -123,6 +123,8 @@ namespace Night2155
             private readonly CheckBox[] weekdays = new CheckBox[7];
             private readonly DateTimePicker warningClock;
             private readonly DateTimePicker endClock;
+            private readonly CheckBox overdue;
+            private readonly NumericUpDown overdueDelay;
             private readonly Label status;
             public event Action Changed;
 
@@ -159,11 +161,26 @@ namespace Night2155
                 warningClock = AddTimePicker(times, "予告の時刻", settings.WarningMinutes, 0);
                 endClock = AddTimePicker(times, "終了通知の時刻", settings.EndMinutes, 1);
                 content.Controls.Add(times);
+                var overdueRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+                overdue = new CheckBox {
+                    Name = "OverdueEnabled", Text = "警告を表示する", AutoSize = true,
+                    Checked = settings.OverdueEnabled, Margin = new Padding(3, 5, 12, 3)
+                };
+                overdueDelay = new NumericUpDown {
+                    AccessibleName = "終了から警告までの分数", Minimum = 1, Maximum = ScheduleSettings.MaxOverdueDelay,
+                    Value = settings.OverdueDelay, Width = 60, Enabled = overdue.Checked
+                };
+                overdueRow.Controls.Add(overdue);
+                overdueRow.Controls.Add(new Label { Text = "終了から", AutoSize = true, Margin = new Padding(0, 6, 0, 0) });
+                overdueRow.Controls.Add(overdueDelay);
+                overdueRow.Controls.Add(new Label { Text = "分後", AutoSize = true, Margin = new Padding(0, 6, 0, 0) });
+                content.Controls.Add(overdueRow);
                 status = new Label { AutoSize = true, Margin = new Padding(3, 10, 3, 10) };
                 content.Controls.Add(status);
 
                 warningClock.ValueChanged += delegate { RefreshStatus(); };
                 endClock.ValueChanged += delegate { RefreshStatus(); };
+                overdue.CheckedChanged += delegate { overdueDelay.Enabled = overdue.Checked; };
                 foreach (CheckBox day in weekdays)
                     day.CheckedChanged += delegate { RefreshStatus(); };
                 RefreshStatus();
@@ -205,7 +222,8 @@ namespace Night2155
 
             public ScheduleSettings ReadSettings()
             {
-                return new ScheduleSettings(SelectedDays(), WarningMinutes, EndMinutes);
+                return new ScheduleSettings(SelectedDays(), WarningMinutes, EndMinutes,
+                    overdue.Checked, (int)overdueDelay.Value);
             }
         }
     }
