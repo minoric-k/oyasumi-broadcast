@@ -1,198 +1,157 @@
-public static class ScheduleTests {
- static void Expect(Night2155.BroadcastSchedule schedule, System.DateTime now, int expected, Night2155.ScheduleSettings settings = null) {
-  System.DateTime day;
-  var due = schedule.TakeDue(now, settings ?? Night2155.ScheduleSettings.Default, out day);
-  int actual = due == Night2155.BroadcastKind.Advance ? 2155 :
-   (due == Night2155.BroadcastKind.End ? 2200 : (due == Night2155.BroadcastKind.Overdue ? 3 : 0));
-  if (actual != expected) throw new System.Exception(now + ": expected " + expected + ", got " + actual);
- }
- public static void Main() {
-  var s = new Night2155.BroadcastSchedule();
-  var day = new System.DateTime(2026, 12, 31);
-  var warning = day.AddHours(21).AddMinutes(55);
-  var end = day.AddHours(22);
-  Expect(s, warning.AddTicks(-1), 0);
-  Expect(s, warning, 2155);
-  Expect(s, end.AddTicks(-1), 0);
-  Expect(s, end, 2200);
-  Expect(s, day.AddDays(1).AddTicks(-1), 0);
-  Expect(s, day.AddDays(1), 0);
-  Expect(s, warning.AddDays(1), 2155);
-  Expect(s, end.AddDays(1), 2200);
-  var late = new Night2155.BroadcastSchedule();
-  Expect(late, end.AddMinutes(30), 2200);
-  Expect(late, warning, 0);
-  Expect(new Night2155.BroadcastSchedule(), end.AddTicks(-1), 2155);
-  TestCustomSchedule();
-  TestScheduleStorage();
-  TestThreeBroadcasts();
-  TestOverdueWarning();
-  System.Console.WriteLine("Schedule tests passed");
- }
+using System;
+using System.IO;
+using Night2155;
 
- static void TestCustomSchedule() {
-  var monday = new System.DateTime(2027, 1, 4);
-  var schedule = new Night2155.BroadcastSchedule();
-  var weekdays = new Night2155.ScheduleSettings(62, 8 * 60, 8 * 60 + 30);
-  Expect(schedule, monday.AddDays(-1).AddHours(9), 0, weekdays);
-  Expect(schedule, monday.AddHours(8).AddTicks(-1), 0, weekdays);
-  Expect(schedule, monday.AddHours(8), 2155, weekdays);
-  Expect(schedule, monday.AddHours(8).AddMinutes(30), 2200, weekdays);
-  Expect(schedule, monday.AddHours(9), 0, weekdays);
-  var revised = new Night2155.ScheduleSettings(62, 9 * 60, 9 * 60 + 30);
-  Expect(schedule, monday.AddHours(9), 2155, revised);
-  Expect(schedule, monday.AddHours(9).AddMinutes(30), 2200, revised);
-  Expect(schedule, monday.AddHours(10), 0, revised);
-  Expect(schedule, monday.AddDays(1).AddHours(8), 2155, weekdays);
-  Expect(schedule, monday.AddDays(5).AddHours(9), 0, weekdays);
-  Expect(new Night2155.BroadcastSchedule(), monday.AddHours(9), 0, new Night2155.ScheduleSettings(0, 480, 510));
+public static class ScheduleTests
+{
+    private static readonly DateTime Monday = new DateTime(2027, 1, 4);
+    private static void Expect(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
 
-  var overnight = new Night2155.ScheduleSettings(1 << (int)System.DayOfWeek.Monday, 23 * 60 + 55, 10);
-  var midnight = monday.AddDays(1);
-  var night = new Night2155.BroadcastSchedule();
-  Expect(night, monday.AddHours(23).AddMinutes(55), 2155, overnight);
-  Expect(night, midnight, 0, overnight);
-  Expect(night, midnight.AddMinutes(10), 2200, overnight);
-  Expect(night, midnight.AddMinutes(15), 0, overnight);
-  Expect(night, midnight.AddHours(23).AddMinutes(55), 0, overnight);
-  Expect(new Night2155.BroadcastSchedule(), midnight.AddMinutes(15), 2200, overnight);
-  if (overnight.EndAt(overnight.BroadcastDay(midnight)) != midnight.AddMinutes(10))
-   throw new System.Exception("Midnight countdown must use the following day");
- }
+    private static void ExpectDue(BroadcastSchedule schedule, ScheduleSettings settings, DateTime now, BroadcastKind kind)
+    {
+        DateTime day;
+        var actual = schedule.TakeDue(now, settings, out day);
+        Expect(actual == kind, now + ": expected " + kind + ", got " + actual);
+    }
 
- static void TestScheduleStorage() {
-  var directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "oyasumi-test-" + System.Guid.NewGuid());
-  var path = System.IO.Path.Combine(directory, "schedules.ini");
-  var legacy = System.IO.Path.Combine(directory, "schedule.ini");
-  try {
-   var defaults = Night2155.ScheduleStore.Load(path);
-   if (defaults.Length != 3 || defaults[0] != Night2155.ScheduleSettings.Default ||
-       defaults[1].Days != 0 || defaults[2].Days != 0)
-    throw new System.Exception("Only the first schedule should be active by default");
+    public static void Main()
+    {
+        ValidityWindows();
+        AcrossMidnight();
+        QueuedNotices();
+        StorageAndMigration();
+        Console.WriteLine("Schedule, expiration, and migration tests passed.");
+    }
 
-   System.IO.Directory.CreateDirectory(directory);
-   const string original = "days=42\nwarning=12:00\nend=13:00";
-   System.IO.File.WriteAllText(legacy, original);
-   var migrated = Night2155.ScheduleStore.Load(path);
-   if (migrated[0].Days != 42 || migrated[0].WarningMinutes != 720 || migrated[0].EndMinutes != 780 ||
-       migrated[1].Days != 0 || migrated[2].Days != 0)
-    throw new System.Exception("The previous profile was not carried over into the first schedule");
+    private static void ValidityWindows()
+    {
+        var schedule = new BroadcastSchedule();
+        var settings = new ScheduleSettings(2, 1320, true, 20, true, 10);
+        DateTime end = Monday.AddHours(22);
+        DateTime advance = end.AddMinutes(-20);
+        ExpectDue(schedule, settings, advance.AddTicks(-1), BroadcastKind.None);
+        ExpectDue(schedule, settings, advance, BroadcastKind.Advance);
+        ExpectDue(schedule, settings, advance.AddMinutes(5), BroadcastKind.None);
+        ExpectDue(new BroadcastSchedule(), settings, advance.AddMinutes(10), BroadcastKind.None);
+        ExpectDue(schedule, settings, end, BroadcastKind.End);
+        ExpectDue(new BroadcastSchedule(), settings, end.AddMinutes(9).AddSeconds(59), BroadcastKind.End);
+        ExpectDue(schedule, settings, end.AddMinutes(10), BroadcastKind.Overdue);
+        ExpectDue(schedule, settings, end.AddMinutes(11), BroadcastKind.None);
+        ExpectDue(new BroadcastSchedule(), settings, end.AddMinutes(19).AddSeconds(59), BroadcastKind.Overdue);
+        ExpectDue(new BroadcastSchedule(), settings, end.AddMinutes(20), BroadcastKind.None);
+        ExpectDue(new BroadcastSchedule(), settings, end.AddHours(10), BroadcastKind.None);
+        ExpectDue(new BroadcastSchedule(), settings, end.AddDays(1), BroadcastKind.None);
 
-   migrated[1] = new Night2155.ScheduleSettings(16, 1439, 0, true, 25, Night2155.MascotCharacter.Cat);
-   migrated[2] = new Night2155.ScheduleSettings(4, 510, 540, false, 15, Night2155.MascotCharacter.Chick);
-   const string previousSlot = "days=62\nwarning=21:30\nend=22:00\n";
-   System.IO.File.WriteAllText(path, previousSlot + previousSlot + previousSlot);
-   var oldThree = Night2155.ScheduleStore.Load(path);
-   foreach (var slot in oldThree)
-    if (slot.Days != 62 || slot.WarningMinutes != 1290 || slot.EndMinutes != 1320 ||
-        slot.OverdueEnabled || slot.OverdueDelay != 15)
-     throw new System.Exception("The previous 3-slot configuration was not preserved");
-   const string previousWithOverdue = "days=16\nwarning=23:55\nend=00:00\noverdueEnabled=1\noverdueDelay=25\n";
-   System.IO.File.WriteAllText(path, previousWithOverdue + previousWithOverdue + previousWithOverdue);
-   foreach (var slot in Night2155.ScheduleStore.Load(path))
-    if (slot.Days != 16 || slot.WarningMinutes != 1435 || slot.EndMinutes != 0 ||
-        !slot.OverdueEnabled || slot.OverdueDelay != 25 || slot.Character != Night2155.MascotCharacter.Bear)
-     throw new System.Exception("The previous configuration must retain its warning and default to the bear");
-   Night2155.ScheduleStore.Save(path, migrated);
-   migrated[0] = new Night2155.ScheduleSettings(0, 720, 780);
-   Night2155.ScheduleStore.Save(path, migrated);
-   var stored = Night2155.ScheduleStore.Load(path);
-   for (int slot = 0; slot < stored.Length; slot++)
-    if (!stored[slot].Matches(migrated[slot]))
-     throw new System.Exception("Schedule settings did not survive save and reload");
-   if (System.IO.File.ReadAllText(legacy) != original)
-    throw new System.Exception("Migration changed the previous profile");
+        var muted = new ScheduleSettings(2, 1320, false, 10, false, 10);
+        ExpectDue(new BroadcastSchedule(), muted, end.AddMinutes(-10), BroadcastKind.None);
+        ExpectDue(new BroadcastSchedule(), muted, end.AddMinutes(10), BroadcastKind.None);
+        ExpectDue(new BroadcastSchedule(), muted, end, BroadcastKind.End);
+        ExpectDue(new BroadcastSchedule(), new ScheduleSettings(0, 1320), end, BroadcastKind.None);
 
-   System.IO.File.WriteAllText(path, System.IO.File.ReadAllText(path).Replace("days=0", "days=128"));
-   try {
-    Night2155.ScheduleStore.Load(path);
-    throw new System.Exception("Invalid weekdays were accepted");
-   } catch (System.ArgumentException) { }
-  } finally {
-   if (System.IO.Directory.Exists(directory)) System.IO.Directory.Delete(directory, true);
-  }
- }
+        var revised = new ScheduleSettings(2, 1350, false);
+        ExpectDue(schedule, revised, Monday.AddHours(22).AddMinutes(30), BroadcastKind.End);
+        ExpectDue(schedule, revised, Monday.AddHours(22).AddMinutes(31), BroadcastKind.None);
+    }
 
- static void TestThreeBroadcasts() {
-  var settings = new[] {
-   new Night2155.ScheduleSettings(2, 480, 490),
-   new Night2155.ScheduleSettings(2, 480, 495),
-   new Night2155.ScheduleSettings(2, 485, 490)
-  };
-  var queue = new Night2155.BroadcastQueue();
-  var monday = new System.DateTime(2027, 1, 4, 8, 0, 0);
-  queue.Collect(monday, settings);
-  ExpectNext(queue, 0, false);
-  ExpectNext(queue, 1, false);
-  if (queue.TakeNext() != null) throw new System.Exception("Duplicate broadcast");
-  queue.Collect(monday.AddMinutes(5), settings);
-  ExpectNext(queue, 2, false);
-  queue.Collect(monday.AddMinutes(10), settings);
-  ExpectNext(queue, 0, true);
-  ExpectNext(queue, 2, true);
-  queue.Collect(monday.AddMinutes(15), settings);
-  ExpectNext(queue, 1, true);
+    private static void AcrossMidnight()
+    {
+        var early = new ScheduleSettings(2, 5, true, 10);
+        var before = Monday.AddDays(-1).AddHours(23).AddMinutes(55);
+        DateTime day;
+        Expect(new BroadcastSchedule().TakeDue(before, early, out day) == BroadcastKind.Advance && day == Monday,
+            "Advance should use the selected end weekday even when it falls on the previous day");
+        ExpectDue(new BroadcastSchedule(), early, Monday.AddMinutes(4), BroadcastKind.Advance);
+        ExpectDue(new BroadcastSchedule(), early, Monday.AddMinutes(5), BroadcastKind.End);
 
-  queue = new Night2155.BroadcastQueue();
-  queue.Collect(monday, settings);
-  ExpectNext(queue, 0, false);
-  queue.Collect(monday.AddMinutes(15), settings);
-  ExpectNext(queue, 0, true);
-  ExpectNext(queue, 2, true);
-  ExpectNext(queue, 1, true);
-  if (queue.TakeNext() != null) throw new System.Exception("Stale warning was not replaced by its end notification");
- }
+        var late = new ScheduleSettings(2, 1435, true, 5, true, 15);
+        DateTime midnight = Monday.AddDays(1);
+        ExpectDue(new BroadcastSchedule(), late, midnight.AddMinutes(4), BroadcastKind.End);
+        ExpectDue(new BroadcastSchedule(), late, midnight.AddMinutes(5), BroadcastKind.None);
+        ExpectDue(new BroadcastSchedule(), late, midnight.AddMinutes(10), BroadcastKind.Overdue);
+        ExpectDue(new BroadcastSchedule(), late, midnight.AddMinutes(20), BroadcastKind.None);
+        ExpectDue(new BroadcastSchedule(), late, midnight.AddHours(8), BroadcastKind.None);
+    }
 
- static void ExpectNext(Night2155.BroadcastQueue queue, int slot, bool end) {
-  var next = queue.TakeNext();
-  if (next == null || next.Slot != slot || next.Kind != (end ? Night2155.BroadcastKind.End : Night2155.BroadcastKind.Advance))
-   throw new System.Exception("Unexpected slot or order in the broadcast queue");
- }
+    private static void QueuedNotices()
+    {
+        var settings = new[] {
+            new ScheduleSettings(2, 1320, true, 5, true, 10),
+            new ScheduleSettings(2, 1320, false),
+            new ScheduleSettings(2, 1320, false)
+        };
+        var queue = new BroadcastQueue();
+        DateTime end = Monday.AddHours(22);
+        queue.Collect(end, settings);
+        var first = queue.TakeNext();
+        Expect(first != null && first.Slot == 0 && first.Kind == BroadcastKind.End, "First slot must be shown");
+        Expect(first.ExpiresAt == end.AddMinutes(10), "Closing time must use the scheduled time");
+        Expect(queue.TakeNext().Slot == 1, "Second slot must be queued in order");
 
- static void TestOverdueWarning() {
-  var day = new System.DateTime(2027, 1, 4);
-  var end = day.AddHours(22);
-  var enabled = new Night2155.ScheduleSettings(2, 1315, 1320, true);
-  var schedule = new Night2155.BroadcastSchedule();
-  Expect(schedule, end, 2200, enabled);
-  Expect(schedule, end.AddMinutes(15).AddTicks(-1), 0, enabled);
-  Expect(schedule, end.AddMinutes(15), 3, enabled);
-  Expect(schedule, end.AddMinutes(16), 0, enabled);
-  Expect(schedule, end.AddDays(1).AddMinutes(15), 0, enabled);
-  Expect(new Night2155.BroadcastSchedule(), end.AddMinutes(17), 3, enabled);
+        queue.Collect(end.AddMinutes(10), settings);
+        var next = queue.TakeNext();
+        Expect(next != null && next.Slot == 0 && next.Kind == BroadcastKind.Overdue,
+            "Warning should be available exactly when the ending expires");
+        Expect(queue.TakeNext() == null, "The queued third end notice must expire");
 
-  var disabled = new Night2155.ScheduleSettings(2, 1315, 1320);
-  schedule = new Night2155.BroadcastSchedule();
-  Expect(schedule, end, 2200, disabled);
-  Expect(schedule, end.AddMinutes(16), 0, disabled);
+        var afterUnlock = new BroadcastQueue();
+        afterUnlock.Collect(end.AddMinutes(6), settings);
+        Expect(afterUnlock.TakeNext().ExpiresAt == end.AddMinutes(10), "Unlock must not restart the 10-minute window");
+        var nextMorning = new BroadcastQueue();
+        nextMorning.Collect(end.AddHours(10), settings);
+        Expect(nextMorning.TakeNext() == null, "A morning resume should not enqueue last night's notices");
+    }
 
-  var crossing = new Night2155.ScheduleSettings(2, 1425, 1435, true);
-  var midnight = day.AddDays(1);
-  schedule = new Night2155.BroadcastSchedule();
-  Expect(schedule, day.AddMinutes(1435), 2200, crossing);
-  Expect(schedule, midnight.AddMinutes(10).AddTicks(-1), 0, crossing);
-  Expect(schedule, midnight.AddMinutes(10), 3, crossing);
-  Expect(schedule, midnight.AddMinutes(11), 0, crossing);
-  Expect(new Night2155.BroadcastSchedule(), midnight.AddDays(1).AddMinutes(11), 0, crossing);
+    private static void StorageAndMigration()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "oyasumi-test-" + Guid.NewGuid());
+        string path = Path.Combine(root, "schedules.ini");
+        string legacy = Path.Combine(root, "schedule.ini");
+        try
+        {
+            bool wait;
+            var defaults = ScheduleStore.Load(path, out wait);
+            Expect(defaults[0].AdvanceEnabled && defaults[0].LeadMinutes == 5 && defaults[0].OverdueDelay == 15 && !wait,
+                "Default timing and idle preference are incorrect");
+            Expect(defaults[1].Days == 0 && defaults[2].Days == 0, "Only one broadcast should be active by default");
 
-  var crossesTwice = new Night2155.ScheduleSettings(2, 1435, 1430, true);
-  Expect(new Night2155.BroadcastSchedule(), day.AddDays(2).AddMinutes(5), 3, crossesTwice);
+            Directory.CreateDirectory(root);
+            const string oldSingle = "days=32\nwarning=23:52\nend=00:00\n";
+            File.WriteAllText(legacy, oldSingle);
+            var converted = ScheduleStore.Load(path);
+            Expect(converted[0].Days == 64 && converted[0].EndMinutes == 0 && converted[0].LeadMinutes == 10,
+                "An overnight schedule should retain the actual ending weekday and round its advance");
 
-  var settings = Night2155.ScheduleSettings.Defaults();
-  settings[0] = enabled;
-  var queue = new Night2155.BroadcastQueue();
-  queue.Collect(end, settings);
-  var activeEnd = queue.TakeNext();
-  queue.Collect(end.AddMinutes(15), settings);
-  var overdue = queue.TakeEscalation(activeEnd);
-  if (overdue == null || overdue.Kind != Night2155.BroadcastKind.Overdue || overdue.Day != day)
-   throw new System.Exception("Overdue warning must replace a visible end notification for its broadcast");
+            const string oldSlot = "days=62\nwarning=21:58\nend=22:00\noverdueEnabled=1\noverdueDelay=3\ncharacter=Cat\n";
+            const string differentSlot = "days=64\nwarning=18:00\nend=22:00\noverdueEnabled=0\noverdueDelay=180\ncharacter=Chick\n";
+            File.WriteAllText(path, oldSlot + differentSlot + oldSlot);
+            converted = ScheduleStore.Load(path, out wait);
+            Expect(converted[0].Days == 62 && converted[0].EndMinutes == 1320 &&
+                converted[0].LeadMinutes == 5 && converted[0].OverdueEnabled && converted[0].OverdueDelay == 10 &&
+                converted[0].Character == MascotCharacter.Cat, "Old values did not migrate to the nearest dropdown choices");
+            Expect(converted[1].LeadMinutes == 30 && converted[1].OverdueDelay == 60 &&
+                converted[1].Character == MascotCharacter.Chick && !wait, "Out-of-range choices must be capped");
 
-  queue = new Night2155.BroadcastQueue();
-  queue.Collect(end, settings);
-  queue.Collect(end.AddMinutes(15), settings);
-  if (queue.TakeNext().Kind != Night2155.BroadcastKind.Overdue || queue.TakeNext() != null)
-   throw new System.Exception("A queued end notification must be superseded by its overdue warning");
- }
+            converted[2] = new ScheduleSettings(4, 540, false, 15, true, 25, MascotCharacter.Bear);
+            ScheduleStore.Save(path, converted, true);
+            var actual = ScheduleStore.Load(path, out wait);
+            Expect(wait, "Idle option was not preserved");
+            for (int slot = 0; slot < actual.Length; slot++)
+                Expect(converted[slot].Matches(actual[slot]), "Slot " + slot + " did not survive save and load");
+            Expect(File.ReadAllText(legacy) == oldSingle, "The original legacy file was modified");
 
+            try
+            {
+                new ScheduleSettings(2, 1320, true, 7);
+                throw new Exception("Non-dropdown advance values were accepted");
+            }
+            catch (ArgumentOutOfRangeException) { }
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
 }

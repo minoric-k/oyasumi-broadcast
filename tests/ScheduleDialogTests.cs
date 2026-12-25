@@ -1,8 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Windows.Forms;
+using Night2155;
 
 public static class ScheduleDialogTests
 {
@@ -16,89 +19,106 @@ public static class ScheduleDialogTests
         }
     }
 
+    private static T Named<T>(Control parent, string name) where T : Control
+    {
+        return Children(parent).OfType<T>().Single(control => control.Name == name);
+    }
+
     private static IEnumerable<CheckBox> Weekdays(Control tab)
     {
         return Children(tab).OfType<CheckBox>().Where(day => day.Text.EndsWith("曜"));
     }
 
+    private static void VerifyChoices(ComboBox list, int start, int count, string suffix)
+    {
+        if (list.DropDownStyle != ComboBoxStyle.DropDownList ||
+            !list.Items.Cast<string>().SequenceEqual(Enumerable.Range(0, count).Select(i => (start + 5 * i) + suffix)))
+            throw new Exception("Incorrect timing choices");
+    }
+
     public static void Run()
     {
+        if (Environment.OSVersion.Platform == PlatformID.Win32NT && !WindowsActivity.MayShow(false))
+            throw new Exception("The standard Windows desktop was not detected as available");
         string directory = Path.Combine(Path.GetTempPath(), "oyasumi-dialog-" + Guid.NewGuid());
         string path = Path.Combine(directory, "schedules.ini");
         var startupChanges = new List<bool>();
         try
         {
-            using (var dialog = new Night2155.ScheduleDialog(Night2155.ScheduleSettings.Defaults(),
-                path, false, true, false, startupChanges.Add))
+            using (var dialog = new ScheduleDialog(ScheduleSettings.Defaults(), path, false, true, false, startupChanges.Add))
             {
                 dialog.Show();
                 Application.DoEvents();
                 var tabs = Children(dialog).OfType<TabControl>().Single();
                 var startup = Children(dialog).OfType<CheckBox>().Single(box => box.Text.StartsWith("Windows"));
+                var idle = Named<CheckBox>(dialog, "WaitWhenIdle");
                 var save = Children(dialog).OfType<Button>().Single(button => button.Text == "保存");
-                var weekdayControls = Weekdays(tabs.TabPages[0]).ToArray();
-                if (weekdayControls.Length != 7 || weekdayControls.Any(day =>
-                    !day.Visible || !day.Parent.ClientRectangle.Contains(day.Bounds)))
-                    throw new Exception("All seven weekdays must be visible inside the settings form");
-                if (tabs.TabPages.Count != 3 || !startup.Checked ||
-                    Weekdays(tabs.TabPages[0]).Any(day => !day.Checked) ||
-                    Weekdays(tabs.TabPages[1]).Any(day => day.Checked) ||
+                var weekdays = Weekdays(tabs.TabPages[0]).ToArray();
+                if (weekdays.Length != 7 || weekdays.Any(day => !day.Visible || !day.Parent.ClientRectangle.Contains(day.Bounds)))
+                    throw new Exception("All seven weekdays must be visible");
+                if (tabs.TabPages.Count != 3 || !startup.Checked || idle.Checked ||
+                    weekdays.Any(day => !day.Checked) || Weekdays(tabs.TabPages[1]).Any(day => day.Checked) ||
                     Weekdays(tabs.TabPages[2]).Any(day => day.Checked))
-                    throw new Exception("Incorrect schedule or startup defaults");
+                    throw new Exception("Incorrect schedule and startup defaults");
 
-                for (int slot = 0; slot < tabs.TabPages.Count; slot++)
-                    if (Children(tabs.TabPages[slot]).OfType<ComboBox>().Single().SelectedItem.ToString() != "くまさん")
-                        throw new Exception("All three broadcasts should select the bear by default");
                 tabs.SelectedIndex = 1;
-                Children(tabs.TabPages[1]).OfType<ComboBox>().Single().SelectedItem = "ねこさん";
-                var days = Weekdays(tabs.TabPages[1]).ToArray();
-                var clocks = Children(tabs.TabPages[1]).OfType<DateTimePicker>().ToArray();
-                days.Single(day => day.Text == "金曜").Checked = true;
-                clocks[0].Value = DateTime.Today.AddHours(23).AddMinutes(55);
-                clocks[1].Value = clocks[0].Value;
-                if (save.Enabled)
-                    throw new Exception("The settings window accepted simultaneous notification times");
-                clocks[1].Value = DateTime.Today.AddMinutes(10);
-                var overdue = Children(tabs.TabPages[1]).OfType<CheckBox>().Single(box => box.Name == "OverdueEnabled");
-                var delay = Children(tabs.TabPages[1]).OfType<NumericUpDown>().Single();
-                if (overdue.Checked || delay.Enabled || delay.Value != 15)
-                    throw new Exception("Overdue warning should be disabled with a 15-minute default");
+                var second = tabs.TabPages[1];
+                Named<ComboBox>(second, "MascotCharacter").SelectedItem = "ねこさん";
+                Weekdays(second).Single(day => day.Text == "金曜").Checked = true;
+                Children(second).OfType<DateTimePicker>().Single().Value = DateTime.Today.AddMinutes(10);
+                var advance = Named<CheckBox>(second, "AdvanceEnabled");
+                var lead = Named<ComboBox>(second, "AdvanceOffset");
+                var overdue = Named<CheckBox>(second, "OverdueEnabled");
+                var delay = Named<ComboBox>(second, "OverdueOffset");
+                VerifyChoices(lead, 5, 6, "分前");
+                VerifyChoices(delay, 10, 11, "分後");
+                if (!advance.Checked || !lead.Enabled || (string)lead.SelectedItem != "5分前" ||
+                    overdue.Checked || delay.Enabled || (string)delay.SelectedItem != "15分後")
+                    throw new Exception("Incorrect default lead or delay");
+                lead.SelectedItem = "20分前";
                 overdue.Checked = true;
-                if (!delay.Enabled)
-                    throw new Exception("The warning delay should be editable when enabled");
-                delay.Value = 25;
+                delay.SelectedItem = "25分後";
+                if (!delay.Enabled) throw new Exception("Enabling the warning did not enable its dropdown");
 
                 tabs.SelectedIndex = 2;
-                Children(tabs.TabPages[2]).OfType<ComboBox>().Single().SelectedItem = "ひよこさん";
-                Weekdays(tabs.TabPages[2]).Single(day => day.Text == "日曜").Checked = true;
+                var third = tabs.TabPages[2];
+                Named<ComboBox>(third, "MascotCharacter").SelectedItem = "ひよこさん";
+                Weekdays(third).Single(day => day.Text == "日曜").Checked = true;
+                Named<CheckBox>(third, "AdvanceEnabled").Checked = false;
+                if (Named<ComboBox>(third, "AdvanceOffset").Enabled)
+                    throw new Exception("Turning advance off did not disable its dropdown");
+
                 startup.Checked = false;
+                idle.Checked = true;
                 save.PerformClick();
-                var stored = Night2155.ScheduleStore.Load(path);
-                if (dialog.DialogResult != DialogResult.OK || !stored[0].Matches(Night2155.ScheduleSettings.Default) ||
-                    stored[1].Days != (1 << (int)DayOfWeek.Friday) || stored[1].WarningMinutes != 1435 ||
-                    stored[1].EndMinutes != 10 || !stored[1].OverdueEnabled || stored[1].OverdueDelay != 25 ||
-                    stored[1].Character != Night2155.MascotCharacter.Cat || stored[2].Character != Night2155.MascotCharacter.Chick ||
-                    stored[2].Days != 1 || stored[2].OverdueEnabled ||
-                    dialog.LaunchAtSignIn || !startupChanges.SequenceEqual(new[] { false }))
-                    throw new Exception("The settings window did not save the three independent schedules and startup choice");
+                bool waitWhenIdle;
+                var stored = ScheduleStore.Load(path, out waitWhenIdle);
+                if (dialog.DialogResult != DialogResult.OK || !stored[0].Matches(ScheduleSettings.Default) ||
+                    stored[1].Days != 32 || stored[1].EndMinutes != 10 || !stored[1].AdvanceEnabled ||
+                    stored[1].LeadMinutes != 20 || !stored[1].OverdueEnabled || stored[1].OverdueDelay != 25 ||
+                    stored[1].Character != MascotCharacter.Cat || stored[2].Character != MascotCharacter.Chick ||
+                    stored[2].Days != 1 || stored[2].AdvanceEnabled ||
+                    dialog.LaunchAtSignIn || !dialog.WaitWhenIdle || !waitWhenIdle ||
+                    !startupChanges.SequenceEqual(new[] { false }))
+                    throw new Exception("Settings did not persist the relative timing and idle preference");
             }
-            using (var reopened = new Night2155.ScheduleDialog(Night2155.ScheduleStore.Load(path),
-                path, false, false, false, startupChanges.Add))
+
+            bool savedIdle;
+            var saved = ScheduleStore.Load(path, out savedIdle);
+            using (var reopened = new ScheduleDialog(saved, path, false, false, false, startupChanges.Add, null, savedIdle))
             {
                 reopened.Show();
                 Application.DoEvents();
                 var tabs = Children(reopened).OfType<TabControl>().Single();
                 tabs.SelectedIndex = 1;
-                var selected = Weekdays(tabs.TabPages[1]).Single(day => day.Checked);
-                var clocks = Children(tabs.TabPages[1]).OfType<DateTimePicker>().ToArray();
+                var second = tabs.TabPages[1];
                 var startup = Children(reopened).OfType<CheckBox>().Single(box => box.Text.StartsWith("Windows"));
-                if (selected.Text != "金曜" || clocks[0].Value.TimeOfDay.TotalMinutes != 1435 ||
-                    clocks[1].Value.TimeOfDay.TotalMinutes != 10 || startup.Checked ||
-                    !Children(tabs.TabPages[1]).OfType<CheckBox>().Single(box => box.Name == "OverdueEnabled").Checked ||
-                    Children(tabs.TabPages[1]).OfType<NumericUpDown>().Single().Value != 25 ||
-                    Children(tabs.TabPages[1]).OfType<ComboBox>().Single().SelectedItem.ToString() != "ねこさん" ||
-                    Children(tabs.TabPages[2]).OfType<ComboBox>().Single().SelectedItem.ToString() != "ひよこさん")
-                    throw new Exception("The settings window did not reload the saved values");
+                if (Weekdays(second).Single(day => day.Checked).Text != "金曜" ||
+                    (string)Named<ComboBox>(second, "AdvanceOffset").SelectedItem != "20分前" ||
+                    (string)Named<ComboBox>(second, "OverdueOffset").SelectedItem != "25分後" ||
+                    (string)Named<ComboBox>(second, "MascotCharacter").SelectedItem != "ねこさん" ||
+                    !Named<CheckBox>(reopened, "WaitWhenIdle").Checked || startup.Checked)
+                    throw new Exception("The saved configuration did not reload");
                 startup.Checked = true;
                 Children(reopened).OfType<Button>().Single(button => button.Text == "保存").PerformClick();
                 if (!reopened.LaunchAtSignIn || !startupChanges.SequenceEqual(new[] { false, true }))
@@ -109,6 +129,33 @@ public static class ScheduleDialogTests
         {
             if (Directory.Exists(directory)) Directory.Delete(directory, true);
         }
-        Console.WriteLine("Schedule dialog saved independent mascots and schedules and toggled startup off and on.");
+        VerifyDeadline(BroadcastKind.End);
+        VerifyDeadline(BroadcastKind.Overdue);
+        Console.WriteLine("Settings save and reload, dropdowns, and automatic dismissal passed.");
+    }
+
+    private static void VerifyDeadline(BroadcastKind kind)
+    {
+        DateTime deadline = DateTime.Now.AddMilliseconds(700);
+        DateTime closedAt = DateTime.MinValue;
+        Broadcast frame = null;
+        frame = new Broadcast(Screen.PrimaryScreen, 0, kind, false, ScheduleSettings.Default,
+            deadline.AddMinutes(-10), deadline, delegate {
+                if (closedAt != DateTime.MinValue) return;
+                closedAt = DateTime.Now;
+                frame.Close();
+            });
+        using (frame)
+        {
+            frame.Show();
+            var timer = Stopwatch.StartNew();
+            while (!frame.IsDisposed && timer.Elapsed.TotalSeconds < 3)
+            {
+                Application.DoEvents();
+                Thread.Sleep(20);
+            }
+            if (!frame.IsDisposed || closedAt < deadline)
+                throw new Exception("The notification window did not close at its deadline");
+        }
     }
 }

@@ -13,6 +13,7 @@ namespace Night2155
         public readonly DateTime Day;
         public readonly DateTime EndAt;
         public readonly DateTime ScheduledAt;
+        public readonly DateTime ExpiresAt;
 
         public PendingBroadcast(int slot, ScheduleSettings settings, BroadcastKind kind, DateTime day)
         {
@@ -21,8 +22,8 @@ namespace Night2155
             Kind = kind;
             Day = day;
             EndAt = settings.EndAt(day);
-            ScheduledAt = kind == BroadcastKind.Overdue ? settings.OverdueAt(day) :
-                (kind == BroadcastKind.End ? EndAt : day.AddMinutes(settings.WarningMinutes));
+            ScheduledAt = settings.ScheduledAt(day, kind);
+            ExpiresAt = settings.AvailableUntil(day, kind);
         }
     }
 
@@ -36,7 +37,7 @@ namespace Night2155
         public void Collect(DateTime now, ScheduleSettings[] settings)
         {
             pending.RemoveAll(item => !item.Settings.SameTiming(settings[item.Slot]) ||
-                now >= item.Settings.AvailableUntil(item.Day, item.Kind));
+                now >= item.ExpiresAt);
             for (int slot = 0; slot < schedules.Length; slot++)
             {
                 ScheduleSettings setting = settings[slot];

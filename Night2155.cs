@@ -6,6 +6,7 @@ using System.Threading;
 using System.Runtime.InteropServices;
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
@@ -51,47 +52,57 @@ namespace Night2155 {
   }
  }
  public sealed class BroadcastSchedule {
-  DateTime lastWarning = DateTime.MinValue, lastEnd = DateTime.MinValue, lastOverdue = DateTime.MinValue;
+  static readonly BroadcastKind[] stages = { BroadcastKind.Overdue, BroadcastKind.End, BroadcastKind.Advance };
+  readonly DateTime[] lastShown = new DateTime[4];
 
   public BroadcastKind TakeDue(DateTime now, ScheduleSettings settings, out DateTime day) {
-   day = settings.BroadcastDay(now);
-   DateTime overdueDay;
-   if (settings.OverdueEnabled && FindOverdueDay(now, settings, out overdueDay) &&
-       lastOverdue != settings.OverdueAt(overdueDay)) {
-    lastOverdue = settings.OverdueAt(overdueDay);
-    if (overdueDay == day) {
-     lastWarning = day.AddMinutes(settings.WarningMinutes);
-     lastEnd = settings.EndAt(day);
-    }
-    day = overdueDay;
-    return BroadcastKind.Overdue;
+   foreach (BroadcastKind stage in stages) {
+    if (!settings.TryGetLiveDay(now, stage, out day)) continue;
+    DateTime when = settings.ScheduledAt(day, stage);
+    if (lastShown[(int)stage] == when) return BroadcastKind.None;
+    lastShown[(int)stage] = when;
+    return stage;
    }
+   day = now.Date;
+   return BroadcastKind.None;
+  }
+ }
 
-   DateTime warningAt = day.AddMinutes(settings.WarningMinutes);
-   DateTime endAt = settings.EndAt(day);
-   if (!settings.RunsOn(day.DayOfWeek) || now < warningAt) return BroadcastKind.None;
-   if (now >= endAt) {
-    if (lastEnd == endAt) return BroadcastKind.None;
-    lastEnd = endAt;
-    lastWarning = warningAt;
-    return BroadcastKind.End;
-   }
-   if (lastWarning == warningAt) return BroadcastKind.None;
-   lastWarning = warningAt;
-   return BroadcastKind.Advance;
+ internal static class WindowsActivity {
+  private const uint DesktopReadObjects = 0x0001;
+  private const int DesktopName = 2;
+  private const uint IdleMilliseconds = 10 * 60 * 1000;
+
+  [StructLayout(LayoutKind.Sequential)]
+  private struct LastInput {
+   public uint Size;
+   public uint Tick;
   }
 
-  static bool FindOverdueDay(DateTime now, ScheduleSettings settings, out DateTime day) {
-   // An overnight end plus the delay may fall two dates after the selected weekday.
-   day = now.Date;
-   for (int daysBack = 0; daysBack <= 2; daysBack++) {
-    if (settings.RunsOn(day.DayOfWeek) && now >= settings.OverdueAt(day) &&
-        now < settings.AvailableUntil(day, BroadcastKind.Overdue))
-     return true;
-    if (day == DateTime.MinValue || daysBack == 2) break;
-    day = day.AddDays(-1);
-   }
-   return false;
+  [DllImport("user32.dll")]
+  private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+  [DllImport("user32.dll")]
+  private static extern bool CloseDesktop(IntPtr desktop);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  private static extern bool GetUserObjectInformation(IntPtr desktop, int index, StringBuilder name, uint size, out uint needed);
+  [DllImport("user32.dll")]
+  private static extern bool GetLastInputInfo(ref LastInput input);
+
+  internal static bool MayShow(bool waitWhenIdle) {
+   IntPtr desktop = OpenInputDesktop(0, false, DesktopReadObjects);
+   if (desktop == IntPtr.Zero) return false;
+   try {
+    var name = new StringBuilder(128);
+    uint needed;
+    if (!GetUserObjectInformation(desktop, DesktopName, name, (uint)(name.Capacity * sizeof(char)), out needed) ||
+        !String.Equals(name.ToString(), "Default", StringComparison.OrdinalIgnoreCase))
+     return false;
+   } finally { CloseDesktop(desktop); }
+
+   if (!waitWhenIdle) return true;
+   var input = new LastInput { Size = (uint)Marshal.SizeOf(typeof(LastInput)) };
+   return !GetLastInputInfo(ref input) ||
+    unchecked((uint)Environment.TickCount - input.Tick) < IdleMilliseconds;
   }
  }
  public sealed class NightContext : ApplicationContext {
@@ -111,7 +122,7 @@ namespace Night2155 {
   string offeredVersion, downloadedVersion;
   bool installingUpdate, manualCheck;
   bool closing = false;
-  bool editingSettings, settingsLoadFailed, launchAtSignIn, startupRegistrationFailed;
+  bool editingSettings, settingsLoadFailed, launchAtSignIn, startupRegistrationFailed, waitWhenIdle;
   public string RestartScript { get; private set; }
   public NightContext(bool enableSound, int previewMode, string version, string root,
                       bool launchAtSignIn, Action<bool> configureStartup) {
@@ -120,7 +131,7 @@ namespace Night2155 {
    this.root = root;
    this.launchAtSignIn = launchAtSignIn;
    this.configureStartup = configureStartup;
-   try { settings = ScheduleStore.Load(ScheduleStore.UserPath); }
+   try { settings = ScheduleStore.Load(ScheduleStore.UserPath, out waitWhenIdle); }
    catch (IOException) { settingsLoadFailed = true; }
    catch (UnauthorizedAccessException) { settingsLoadFailed = true; }
    catch (FormatException) { settingsLoadFailed = true; }
@@ -161,11 +172,13 @@ namespace Night2155 {
    timer.Start();
   }
   void CheckTime() {
-   if (editingSettings) return;
-   queue.Collect(DateTime.Now, settings);
+   DateTime now = DateTime.Now;
+   if (activeBroadcast != null && now >= activeBroadcast.ExpiresAt) CloseWindows();
+   if (editingSettings || !WindowsActivity.MayShow(waitWhenIdle)) return;
+   queue.Collect(now, settings);
    PendingBroadcast next = windows.Count == 0 ? queue.TakeNext() : queue.TakeEscalation(activeBroadcast);
    if (next != null) {
-    ShowBroadcast(next.Slot, next.Kind, false, settings[next.Slot], next.EndAt);
+    ShowBroadcast(next.Slot, next.Kind, false, settings[next.Slot], next.EndAt, next.ExpiresAt);
     activeBroadcast = next;
    }
   }
@@ -179,16 +192,19 @@ namespace Night2155 {
   }
   void ShowPreview(int slot, BroadcastKind kind) {
    ScheduleSettings setting = settings[slot];
-   ShowBroadcast(slot, kind, true, setting, DateTime.Now.AddMinutes(setting.LeadMinutes));
+   DateTime now = DateTime.Now;
+   ShowBroadcast(slot, kind, true, setting, now.AddMinutes(setting.LeadMinutes),
+                 now.AddMinutes(ScheduleSettings.NoticeValidityMinutes));
   }
   void EditSettings() {
    if (editingSettings) return;
    editingSettings = true;
    try {
     using (var dialog = new ScheduleDialog(settings, ScheduleStore.UserPath, settingsLoadFailed, launchAtSignIn,
-                                            startupRegistrationFailed, configureStartup, trayIcon)) {
+                                            startupRegistrationFailed, configureStartup, trayIcon, waitWhenIdle)) {
      if (dialog.ShowDialog() == DialogResult.OK) {
       settings = dialog.SavedSettings;
+      waitWhenIdle = dialog.WaitWhenIdle;
       launchAtSignIn = dialog.LaunchAtSignIn;
       startupRegistrationFailed = dialog.StartupRegistrationFailed;
       settingsLoadFailed = false;
@@ -254,10 +270,7 @@ namespace Night2155 {
     string nextScript = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                                       "OyasumiBroadcast", "versions", result, "2155.ps1");
     DateTime now = DateTime.Now;
-    bool inBroadcastPeriod = Array.Exists(settings, setting => {
-     DateTime day = setting.BroadcastDay(now);
-     return setting.RunsOn(day.DayOfWeek) && now >= day.AddMinutes(setting.WarningMinutes);
-    });
+    bool inBroadcastPeriod = Array.Exists(settings, setting => setting.HasLiveNotice(now));
     if (windows.Count == 0 && !inBroadcastPeriod && File.Exists(nextScript)) {
      RestartScript = nextScript;
      ExitThread();
@@ -294,10 +307,10 @@ namespace Night2155 {
     activeBroadcast = null;
    } finally { closing = false; }
   }
-  void ShowBroadcast(int slot, BroadcastKind kind, bool preview, ScheduleSettings setting, DateTime endAt) {
+  void ShowBroadcast(int slot, BroadcastKind kind, bool preview, ScheduleSettings setting, DateTime endAt, DateTime expiresAt) {
    CloseWindows();
    foreach (Screen screen in Screen.AllScreens) {
-    Broadcast w = new Broadcast(screen, slot, kind, preview, setting, endAt, Dismiss);
+    Broadcast w = new Broadcast(screen, slot, kind, preview, setting, endAt, expiresAt, Dismiss);
     windows.Add(w); w.Show();
    }
    foreach (Broadcast w in windows) { if (w.IsPrimary) { w.Activate(); w.FocusButton(); break; } }
@@ -327,16 +340,14 @@ namespace Night2155 {
   readonly Color accent;
   readonly Color background, foreground, secondary;
   public bool IsPrimary { get; private set; }
-  public Broadcast(Screen screen, int slot, BroadcastKind kind, bool isPreview, ScheduleSettings settings, DateTime endAt, Action dismissAll) {
+  public Broadcast(Screen screen, int slot, BroadcastKind kind, bool isPreview, ScheduleSettings settings, DateTime endAt, DateTime expiresAt, Action dismissAll) {
    this.kind = kind;
    character = settings.Character;
    end = kind == BroadcastKind.End;
    overdue = kind == BroadcastKind.Overdue;
    preview = isPreview; dismiss = dismissAll; IsPrimary = screen.Primary;
    this.endAt = endAt;
-   int minutes = overdue ? (settings.EndMinutes + settings.OverdueDelay) % 1440 :
-    (end ? settings.EndMinutes : settings.WarningMinutes);
-   broadcastTime = ScheduleSettings.FormatTime(minutes);
+   broadcastTime = settings.FormatTime(kind);
    broadcastLabel = "放送 " + (slot + 1) + (overdue ? "　/　警告" :
     (end ? "　/　終了" : "　/　予告"));
    background = overdue ? C("#FFE4A0") : (end ? MascotArt.Ink : MascotArt.Cream);
@@ -358,7 +369,14 @@ namespace Night2155 {
    Disposed += delegate { if (buttonFont != null) buttonFont.Dispose(); };
    Resize += delegate { LayoutButton(); };
    animation = new System.Windows.Forms.Timer { Interval = 80 };
-   animation.Tick += delegate { if (!end && !overdue && (DateTime.Now - opened).TotalSeconds >= 20) { dismiss(); return; } Invalidate(); };
+   animation.Tick += delegate {
+    DateTime now = DateTime.Now;
+    if (now >= expiresAt || (kind == BroadcastKind.Advance && (now - opened).TotalSeconds >= 20)) {
+     dismiss();
+     return;
+    }
+    Invalidate();
+   };
    LayoutButton(); animation.Start();
   }
   public void FocusButton() { button.Focus(); }
@@ -446,7 +464,7 @@ namespace Night2155 {
    CenterText(g,message,foreground,39,384,true,"Yu Gothic UI");
    CenterText(g,detail,secondary,21,425,false,"Yu Gothic UI");
    CenterText(g,preview ? "試写モード  /  Esc で閉じる" :
-    (end||overdue ? "確認ボタンまたは Esc で閉じる" : "20秒で閉じます  /  Esc でも閉じられます"),
+    (end||overdue ? "時間が来ると自動で閉じます  /  Esc でも閉じられます" : "20秒で閉じます  /  Esc でも閉じられます"),
     secondary,12,520,false,"Yu Gothic UI");
   }
  }
