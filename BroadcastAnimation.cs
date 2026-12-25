@@ -5,7 +5,7 @@ namespace Night2155
     internal enum StoryScene
     {
         Playing, Clock, Surprised, SaveCue, Saving, Saved, Relieved,
-        Desk, DeskClock, ReachPower, PressPower, ScreenOff, Stand, Walk, AtBed, Tuck, Sleep,
+        Desk, DeskClock, ReachPower, PressPower, ScreenOff, Stand, Walk, TakeCap, AtBed, Tuck, Sleep,
         LatePlaying, GuardianArrives, GuardianCrossed, LateSurprise, LatePower, LateOff, Run, HurryToBed, SafeSleep
     }
 
@@ -36,7 +36,7 @@ namespace Night2155
             F(StoryScene.DeskClock, 1000), F(StoryScene.ReachPower, 500),
             F(StoryScene.PressPower, 500), F(StoryScene.ScreenOff, 1000), F(StoryScene.Stand, 500),
             F(StoryScene.Walk, 500), F(StoryScene.Walk, 500, 1), F(StoryScene.Walk, 500, 2), F(StoryScene.Walk, 500, 3),
-            F(StoryScene.AtBed, 500), F(StoryScene.Tuck, 500), F(StoryScene.Sleep, 1500));
+            F(StoryScene.TakeCap, 500), F(StoryScene.AtBed, 500), F(StoryScene.Tuck, 500), F(StoryScene.Sleep, 1500));
 
         private static readonly BroadcastAnimation Overdue = new BroadcastAnimation(false,
             F(StoryScene.LatePlaying, 1000), F(StoryScene.GuardianArrives, 500),

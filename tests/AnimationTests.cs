@@ -10,7 +10,7 @@ public static class AnimationTests
             StoryScene.SaveCue, StoryScene.Saving, StoryScene.Saved, StoryScene.Relieved);
         AssertSequence(BroadcastKind.End, StoryScene.Desk, StoryScene.DeskClock, StoryScene.ReachPower,
             StoryScene.PressPower, StoryScene.ScreenOff, StoryScene.Stand, StoryScene.Walk,
-            StoryScene.AtBed, StoryScene.Tuck, StoryScene.Sleep);
+            StoryScene.TakeCap, StoryScene.AtBed, StoryScene.Tuck, StoryScene.Sleep);
         AssertSequence(BroadcastKind.Overdue, StoryScene.LatePlaying, StoryScene.GuardianArrives,
             StoryScene.GuardianCrossed, StoryScene.LateSurprise, StoryScene.LatePower, StoryScene.LateOff,
             StoryScene.Run, StoryScene.HurryToBed, StoryScene.SafeSleep);

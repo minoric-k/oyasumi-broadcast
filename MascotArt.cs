@@ -46,7 +46,7 @@ namespace Night2155
             }
 
             DrawPajamas(graphics);
-            DrawHead(graphics, character, ExpressionFor(kind), true);
+            DrawHead(graphics, character, ExpressionFor(kind), character == MascotCharacter.Bear);
             if (kind == BroadcastKind.Overdue)
             {
                 Paw(graphics, character, 31, 134);
@@ -73,7 +73,7 @@ namespace Night2155
         {
             GraphicsState state = Fit(graphics, area, 170, 154);
             graphics.TranslateTransform(-35, 0);
-            DrawHead(graphics, character, ExpressionFor(kind), true);
+            DrawHead(graphics, character, ExpressionFor(kind), character == MascotCharacter.Bear);
             graphics.Restore(state);
         }
 
@@ -267,12 +267,20 @@ namespace Night2155
                 Stroke(graphics, Outline, 2.5f, 198, 111, 183, 114);
                 Stroke(graphics, Outline, 2.5f, 198, 123, 182, 120);
             }
-            if (character == MascotCharacter.Bear && cap)
+            if (cap)
                 DrawCap(graphics);
             if (character == MascotCharacter.Chick)
                 Curve(graphics, Outline, 3, 117, 50, 112, 43, 120, 42, 123, 46);
 
             DrawExpression(graphics, character, expression);
+        }
+
+        internal static void DrawLooseCap(Graphics graphics, RectangleF area)
+        {
+            GraphicsState state = Fit(graphics, area, 122, 72);
+            graphics.TranslateTransform(-93, -7);
+            DrawCap(graphics);
+            graphics.Restore(state);
         }
 
         private static void DrawCap(Graphics graphics)

@@ -110,6 +110,10 @@ namespace Night2155
                     Actor(g, mascot, WalkCenters[frame.Step], 38, 179, MascotExpression.Happy,
                         frame.Step % 2 == 0 ? MascotPose.StepLeft : MascotPose.StepRight);
                     break;
+                case StoryScene.TakeCap:
+                    Actor(g, mascot, 338, 38, 179, MascotExpression.Happy, MascotPose.Reaching);
+                    MascotArt.DrawLooseCap(g, new RectangleF(386, 116, 82, 49));
+                    break;
                 case StoryScene.AtBed:
                 case StoryScene.Tuck:
                 case StoryScene.Sleep:
