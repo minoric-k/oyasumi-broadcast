@@ -89,5 +89,11 @@ jobs:
             exit 1
           fi
           tag="v${BASH_REMATCH[1]}"
-          gh release create "$tag" "${packages[0]}" --repo "$GITHUB_REPOSITORY" --target "$target" --prerelease \
+          tag_args=(--target "$target")
+          if [[ -n "$TESTED_RUN" ]]; then
+            existing=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)
+            [[ "$existing" == "$target" ]] || { echo 'The release tag must point to the tested commit.' >&2; exit 1; }
+            tag_args=(--verify-tag)
+          fi
+          gh release create "$tag" "${packages[0]}" --repo "$GITHUB_REPOSITORY" "${tag_args[@]}" --prerelease \
             --title "Oyasumi Broadcast $tag" --notes 'Windows preview with automatic updates. Initial setup is described in README.txt.'
