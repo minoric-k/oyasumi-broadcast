@@ -309,10 +309,12 @@ namespace Night2155 {
   }
   void ShowBroadcast(int slot, BroadcastKind kind, bool preview, ScheduleSettings setting, DateTime endAt, DateTime expiresAt) {
    CloseWindows();
+   var playback = new Stopwatch();
    foreach (Screen screen in Screen.AllScreens) {
-    Broadcast w = new Broadcast(screen, slot, kind, preview, setting, endAt, expiresAt, Dismiss);
+    Broadcast w = new Broadcast(screen, slot, kind, preview, setting, endAt, expiresAt, Dismiss, playback);
     windows.Add(w); w.Show();
    }
+   playback.Start();
    foreach (Broadcast w in windows) { if (w.IsPrimary) { w.Activate(); w.FocusButton(); break; } }
    if (sound) { try { if (kind == BroadcastKind.End) System.Media.SystemSounds.Asterisk.Play(); else System.Media.SystemSounds.Exclamation.Play(); } catch { } }
   }
@@ -331,7 +333,11 @@ namespace Night2155 {
   readonly Button button;
   Font buttonFont;
   readonly System.Windows.Forms.Timer animation;
-  readonly DateTime opened = DateTime.Now;
+  readonly Stopwatch playback;
+  readonly BroadcastAnimation storyboard;
+  readonly int clockMinutes;
+  StoryFrame paintedFrame;
+  int paintedMinutes;
   readonly DateTime endAt;
   readonly string broadcastTime;
   readonly string broadcastLabel;
@@ -340,9 +346,13 @@ namespace Night2155 {
   readonly Color accent;
   readonly Color background, foreground, secondary;
   public bool IsPrimary { get; private set; }
-  public Broadcast(Screen screen, int slot, BroadcastKind kind, bool isPreview, ScheduleSettings settings, DateTime endAt, DateTime expiresAt, Action dismissAll) {
+  public Broadcast(Screen screen, int slot, BroadcastKind kind, bool isPreview, ScheduleSettings settings, DateTime endAt, DateTime expiresAt, Action dismissAll,
+                   Stopwatch sharedPlayback = null) {
    this.kind = kind;
    character = settings.Character;
+   playback = sharedPlayback ?? Stopwatch.StartNew();
+   storyboard = BroadcastAnimation.For(kind);
+   clockMinutes = settings.EndMinutes;
    end = kind == BroadcastKind.End;
    overdue = kind == BroadcastKind.Overdue;
    preview = isPreview; dismiss = dismissAll; IsPrimary = screen.Primary;
@@ -368,14 +378,16 @@ namespace Night2155 {
    FormClosed += delegate { if (animation != null) animation.Dispose(); dismiss(); };
    Disposed += delegate { if (buttonFont != null) buttonFont.Dispose(); };
    Resize += delegate { LayoutButton(); };
-   animation = new System.Windows.Forms.Timer { Interval = 80 };
+   animation = new System.Windows.Forms.Timer { Interval = 50 };
    animation.Tick += delegate {
     DateTime now = DateTime.Now;
-    if (now >= expiresAt || (kind == BroadcastKind.Advance && (now - opened).TotalSeconds >= 20)) {
+    if (now >= expiresAt || (kind == BroadcastKind.Advance && playback.ElapsedMilliseconds >= 20000)) {
      dismiss();
      return;
     }
-    Invalidate();
+    if (!ReferenceEquals(paintedFrame, storyboard.FrameAt(playback.ElapsedMilliseconds)) ||
+        (kind == BroadcastKind.Advance && paintedMinutes != RemainingMinutes(now)))
+     Invalidate();
    };
    LayoutButton(); animation.Start();
   }
@@ -439,6 +451,9 @@ namespace Night2155 {
     Fill(g,C("#F2CB7B"),815,55,35,35);
    }
   }
+  int RemainingMinutes(DateTime now) {
+   return Math.Max(1, (int)Math.Ceiling((endAt - now).TotalMinutes));
+  }
   protected override void OnPaint(PaintEventArgs e) {
    base.OnPaint(e);
    Graphics g = e.Graphics;
@@ -452,10 +467,14 @@ namespace Night2155 {
    Pill(g,accent,393,24,174,32);
    CenterText(g,broadcastLabel,Color.White,16,40,true,"Yu Gothic UI",393,174);
    CenterText(g,broadcastTime,foreground,65,100,true,"Segoe UI");
-   float bob = end ? 0 : (float)(3 * Math.Sin((DateTime.Now-opened).TotalSeconds * (overdue ? 3 : 2)));
-   MascotArt.Draw(g,new RectangleF(292,135+bob,376,214),character,kind);
-
-   int minutes = Math.Max(1, (int)Math.Ceiling((endAt - DateTime.Now).TotalMinutes));
+   StoryFrame frame = storyboard.FrameAt(playback.ElapsedMilliseconds);
+   if (character == MascotCharacter.Bear)
+    BroadcastSceneArt.Draw(g, new RectangleF(220,133,520,224), character, kind, frame, clockMinutes);
+   else
+    MascotArt.Draw(g, new RectangleF(292,135,376,214), character, kind);
+   paintedFrame = frame;
+   int minutes = RemainingMinutes(DateTime.Now);
+   paintedMinutes = minutes;
    string remaining = minutes < 60 ? minutes + "分" : (minutes / 60) + "時間 " + (minutes % 60) + "分";
    string message = overdue ? "おしまいの時間、すぎてるよ！" :
     (end ? "今日はもうおしまい。" : "終了まであと " + remaining);

@@ -8,6 +8,8 @@ using System.Runtime.InteropServices;
 namespace Night2155
 {
     public enum MascotCharacter { Bear, Cat, Chick }
+    internal enum MascotExpression { Focused, Happy, Surprised, Stern, Sleep, Relieved }
+    internal enum MascotPose { Sitting, Standing, Reaching, Crossed, StepLeft, StepRight, Raised }
 
     public static class MascotArt
     {
@@ -44,7 +46,7 @@ namespace Night2155
             }
 
             DrawPajamas(graphics);
-            DrawHead(graphics, character, kind);
+            DrawHead(graphics, character, ExpressionFor(kind), true);
             if (kind == BroadcastKind.Overdue)
             {
                 Paw(graphics, character, 31, 134);
@@ -71,7 +73,7 @@ namespace Night2155
         {
             GraphicsState state = Fit(graphics, area, 170, 154);
             graphics.TranslateTransform(-35, 0);
-            DrawHead(graphics, character, kind);
+            DrawHead(graphics, character, ExpressionFor(kind), true);
             graphics.Restore(state);
         }
 
@@ -152,7 +154,79 @@ namespace Night2155
             return state;
         }
 
-        private static void DrawHead(Graphics graphics, MascotCharacter character, BroadcastKind kind)
+        private static MascotExpression ExpressionFor(BroadcastKind kind)
+        {
+            return kind == BroadcastKind.End ? MascotExpression.Sleep :
+                (kind == BroadcastKind.Overdue ? MascotExpression.Stern : MascotExpression.Happy);
+        }
+
+        internal static void DrawActor(Graphics graphics, RectangleF area, MascotCharacter character,
+            MascotExpression expression, MascotPose pose, bool cap = false)
+        {
+            GraphicsState state = Fit(graphics, area, 240, 230);
+            if (pose != MascotPose.Sitting && pose != MascotPose.Reaching)
+            {
+                int left = pose == MascotPose.StepLeft ? 67 : 78;
+                int right = pose == MascotPose.StepRight ? 135 : 123;
+                Ellipse(graphics, Fur, left, pose == MascotPose.StepRight ? 192 : 198, 36, 27, Outline, 3);
+                Ellipse(graphics, Fur, right, pose == MascotPose.StepLeft ? 192 : 198, 36, 27, Outline, 3);
+            }
+            DrawPajamas(graphics);
+            DrawHead(graphics, character, expression, cap);
+            switch (pose)
+            {
+                case MascotPose.Reaching:
+                    Stroke(graphics, Outline, 22, 149, 162, 168, 168, 190, 148);
+                    Stroke(graphics, Blue, 16, 149, 162, 168, 168, 190, 148);
+                    Paw(graphics, character, 177, 132);
+                    break;
+                case MascotPose.Crossed:
+                    Stroke(graphics, Outline, 20, 75, 162, 99, 181, 149, 173);
+                    Stroke(graphics, Blue, 14, 75, 162, 99, 181, 149, 173);
+                    Stroke(graphics, Outline, 20, 166, 161, 142, 183, 94, 174);
+                    Stroke(graphics, Blue, 14, 166, 161, 142, 183, 94, 174);
+                    Paw(graphics, character, 80, 159);
+                    break;
+                case MascotPose.Raised:
+                    Paw(graphics, character, 42, 145);
+                    Paw(graphics, character, 158, 145);
+                    break;
+                case MascotPose.StepLeft:
+                    Paw(graphics, character, 58, 165);
+                    Paw(graphics, character, 143, 151);
+                    break;
+                case MascotPose.StepRight:
+                    Paw(graphics, character, 57, 151);
+                    Paw(graphics, character, 142, 165);
+                    break;
+                default:
+                    Paw(graphics, character, 61, 160);
+                    Paw(graphics, character, 139, 160);
+                    break;
+            }
+            graphics.Restore(state);
+        }
+
+        internal static void DrawBedtime(Graphics graphics, RectangleF area, MascotCharacter character,
+            bool tucked, bool breathing)
+        {
+            GraphicsState state = Fit(graphics, area, 240, 224);
+            using (GraphicsPath pillow = RoundBox(24, 109, 192, 95, 30))
+                Paint(graphics, pillow, Sky, Outline, 3.5f);
+            Stroke(graphics, White, 3, 39, 136, 46, 126, 65, 121);
+            DrawPajamas(graphics);
+            GraphicsState head = graphics.Save();
+            if (tucked) graphics.TranslateTransform(0, 8);
+            DrawHead(graphics, character, tucked ? MascotExpression.Sleep : MascotExpression.Focused, true);
+            graphics.Restore(head);
+            if (breathing) graphics.TranslateTransform(0, -2);
+            DrawBlanket(graphics);
+            Paw(graphics, character, 57, 155);
+            Paw(graphics, character, 146, 155);
+            graphics.Restore(state);
+        }
+
+        private static void DrawHead(Graphics graphics, MascotCharacter character, MascotExpression expression, bool cap)
         {
             if (character == MascotCharacter.Bear)
             {
@@ -193,12 +267,12 @@ namespace Night2155
                 Stroke(graphics, Outline, 2.5f, 198, 111, 183, 114);
                 Stroke(graphics, Outline, 2.5f, 198, 123, 182, 120);
             }
-            if (character == MascotCharacter.Bear)
+            if (character == MascotCharacter.Bear && cap)
                 DrawCap(graphics);
             if (character == MascotCharacter.Chick)
                 Curve(graphics, Outline, 3, 117, 50, 112, 43, 120, 42, 123, 46);
 
-            DrawExpression(graphics, character, kind);
+            DrawExpression(graphics, character, expression);
         }
 
         private static void DrawCap(Graphics graphics)
@@ -222,43 +296,54 @@ namespace Night2155
             Ellipse(graphics, White, 192, 26, 20, 20, Outline, 3);
         }
 
-        private static void DrawExpression(Graphics graphics, MascotCharacter character, BroadcastKind kind)
+        private static void DrawExpression(Graphics graphics, MascotCharacter character, MascotExpression expression)
         {
             Color cheeks = Color.FromArgb(238, 178, 156);
             Ellipse(graphics, cheeks, 65, 115, 19, 8);
             Ellipse(graphics, cheeks, 156, 115, 19, 8);
-            if (kind == BroadcastKind.End)
+            if (expression == MascotExpression.Sleep)
             {
                 Curve(graphics, Outline, 3.5f, 78, 98, 83, 108, 91, 108, 97, 98);
                 Curve(graphics, Outline, 3.5f, 143, 98, 149, 108, 157, 108, 162, 98);
             }
+            else if (expression == MascotExpression.Relieved)
+            {
+                Curve(graphics, Outline, 3.5f, 78, 103, 83, 94, 91, 94, 97, 103);
+                Curve(graphics, Outline, 3.5f, 143, 103, 149, 94, 157, 94, 162, 103);
+            }
             else
             {
-                Ellipse(graphics, Outline, 83, 96, 10, 13);
-                Ellipse(graphics, Outline, 147, 96, 10, 13);
+                float eye = expression == MascotExpression.Surprised ? 14 : 10;
+                Ellipse(graphics, Outline, 88 - eye/2, 96, eye, 13);
+                Ellipse(graphics, Outline, 152 - eye/2, 96, eye, 13);
                 Ellipse(graphics, White, 85, 97, 3, 3);
                 Ellipse(graphics, White, 149, 97, 3, 3);
-                if (kind == BroadcastKind.Overdue)
+                if (expression == MascotExpression.Stern)
                 {
-                    Stroke(graphics, Outline, 3.5f, 80, 90, 94, 96);
-                    Stroke(graphics, Outline, 3.5f, 146, 96, 160, 90);
+                    Stroke(graphics, Outline, 4.5f, 80, 89, 94, 96);
+                    Stroke(graphics, Outline, 4.5f, 146, 96, 160, 89);
+                }
+                else if (expression == MascotExpression.Surprised)
+                {
+                    Curve(graphics, Outline, 2.7f, 80, 89, 84, 85, 89, 85, 95, 89);
+                    Curve(graphics, Outline, 2.7f, 145, 89, 151, 85, 156, 85, 161, 89);
                 }
             }
             if (character == MascotCharacter.Chick)
             {
-                Ellipse(graphics, Color.FromArgb(246, 176, 63), 108, 109, 24, 17, Color.FromArgb(173, 93, 31), 2.5f);
-                Stroke(graphics, Color.FromArgb(173, 93, 31), 2, 111, 118, 120, 120, 129, 118);
-            }
-            else if (kind == BroadcastKind.Overdue)
-            {
-                Ellipse(graphics, Outline, 115, 107, 10, 6);
-                Ellipse(graphics, Color.FromArgb(226, 143, 122), 111, 120, 18, 13, Outline, 2.7f);
+                bool open = expression == MascotExpression.Surprised || expression == MascotExpression.Stern;
+                Ellipse(graphics, Color.FromArgb(246, 176, 63), 108, 109, 24, open ? 22 : 17,
+                    Color.FromArgb(173, 93, 31), 2.5f);
+                if (open) Ellipse(graphics, Outline, 116, 117, 8, 8);
+                else Stroke(graphics, Color.FromArgb(173, 93, 31), 2, 111, 118, 120, 120, 129, 118);
             }
             else
             {
                 Ellipse(graphics, Outline, 114, 109, 12, 8);
-                if (kind != BroadcastKind.End)
-                    Curve(graphics, Outline, 2.5f, 112, 122, 116, 126, 124, 126, 128, 122);
+                if (expression == MascotExpression.Surprised || expression == MascotExpression.Stern)
+                    Ellipse(graphics, Color.FromArgb(226, 143, 122), 112, 120, 16, 13, Outline, 2.7f);
+                else if (expression == MascotExpression.Happy || expression == MascotExpression.Relieved)
+                    Curve(graphics, Outline, 2.5f, 111, 121, 116, 127, 124, 127, 129, 121);
             }
         }
 
