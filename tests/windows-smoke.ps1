@@ -78,26 +78,52 @@ param([string]$Action, [string]$CurrentVersion)
 Set-Content -LiteralPath (Join-Path $PSScriptRoot 'update-check-arguments.txt') -Value "$Action $CurrentVersion"
 '@ | Set-Content -LiteralPath (Join-Path $testRoot 'Updater.ps1') -Encoding ASCII
 
-$resident = Start-Process -FilePath $powershell -WindowStyle Hidden -PassThru `
-    -ArgumentList ($appArgs + @('-Silent', '-SkipUpdate'))
+function Test-Resident([bool]$ExpectStartup) {
+    if (Test-Path -LiteralPath $checkFile) { Remove-Item -LiteralPath $checkFile }
+    $resident = Start-Process -FilePath $powershell -WindowStyle Hidden -PassThru `
+        -ArgumentList ($appArgs + @('-Silent', '-SkipUpdate'))
+    try {
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $received = $null
+        while ($timer.Elapsed.TotalSeconds -lt 25 -and !$resident.HasExited) {
+            if (Test-Path -LiteralPath $checkFile -PathType Leaf) {
+                $received = Get-Content -LiteralPath $checkFile -Raw -ErrorAction SilentlyContinue
+                if ($received -and $received.Trim() -ceq "Check $version") { break }
+            }
+            foreach ($mode in '2155', '2200') {
+                $window = [WindowsPreview]::Find($resident.Id, $mode)
+                if ($window -ne [IntPtr]::Zero) { [WindowsPreview]::PressEscape($window) }
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        if (!$received -or $received.Trim() -cne "Check $version") {
+            throw 'The resident process did not launch its background update check'
+        }
+        if ((Test-Path -LiteralPath $shortcutPath -PathType Leaf) -ne $ExpectStartup) {
+            throw 'The resident process did not honor the expected sign-in startup choice'
+        }
+        if ($ExpectStartup) {
+            $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
+            if ($shortcut.TargetPath -ne $powershell -or $shortcut.WorkingDirectory -ne $testRoot -or
+                !$shortcut.Arguments.EndsWith(('-File "' + $app + '"'))) {
+                throw 'The default startup shortcut is not usable'
+            }
+        }
+    } finally {
+        if (!$resident.HasExited) { $resident.Kill() }
+        $resident.WaitForExit()
+        $resident.Dispose()
+    }
+}
+
+$disabled = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OyasumiBroadcast/startup-disabled'
 try {
-    $timer = [Diagnostics.Stopwatch]::StartNew()
-    while ($timer.Elapsed.TotalSeconds -lt 25 -and !$resident.HasExited) {
-        if (Test-Path -LiteralPath $checkFile -PathType Leaf) {
-            $received = (Get-Content -LiteralPath $checkFile -Raw -ErrorAction SilentlyContinue)
-            if ($received -and $received.Trim() -ceq "Check $version") { break }
-        }
-        foreach ($mode in '2155', '2200') {
-            $window = [WindowsPreview]::Find($resident.Id, $mode)
-            if ($window -ne [IntPtr]::Zero) { [WindowsPreview]::PressEscape($window) }
-        }
-        Start-Sleep -Milliseconds 100
-    }
-    if (!$received -or $received.Trim() -cne "Check $version") {
-        throw 'The resident process did not launch its background update check'
-    }
-    Write-Host 'The resident process launched a background check with the installed version.'
+    if (!(Test-Path -LiteralPath $disabled -PathType Leaf)) { throw 'The opt-out was not saved' }
+    Test-Resident $false
+    Remove-Item -LiteralPath $disabled
+    Test-Resident $true
+    Write-Host 'Resident startup honors saved opt-out and registers at sign-in by default.'
 } finally {
-    if (!$resident.HasExited) { $resident.Kill() }
-    $resident.Dispose()
+    if (Test-Path -LiteralPath $shortcutPath) { Invoke-StartupOperation -Operation '-RemoveStartup' }
+    if (Test-Path -LiteralPath $disabled) { Remove-Item -LiteralPath $disabled }
 }

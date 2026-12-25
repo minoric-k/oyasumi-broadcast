@@ -12,14 +12,15 @@ using System.Threading.Tasks;
 namespace Night2155 {
  public static class Program {
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-  public static void Run(bool sound, int previewMode, string version, string root) {
+  public static void Run(bool sound, int previewMode, string version, string root,
+                         bool launchAtSignIn, Action<bool> configureStartup) {
    if (previewMode != 0 && previewMode != 2155 && previewMode != 2200) throw new ArgumentOutOfRangeException("previewMode");
-   if (previewMode != 0) { RunContext(sound, previewMode, version, root); return; }
+   if (previewMode != 0) { RunContext(sound, previewMode, version, root, false, configureStartup); return; }
    bool created;
    string restartScript;
    using (Mutex mutex = new Mutex(true, "Local\\Night2155-v1", out created)) {
     if (!created) { MessageBox.Show("おやすみ放送局 はすでに起動しています。通知領域のアイコンから操作できます。", "おやすみ放送局"); return; }
-    restartScript = RunContext(sound, 0, version, root);
+    restartScript = RunContext(sound, 0, version, root, launchAtSignIn, configureStartup);
    }
    if (restartScript != null) {
     try {
@@ -37,11 +38,13 @@ namespace Night2155 {
     CreateNoWindow = true
    };
   }
-  static string RunContext(bool sound, int previewMode, string version, string root) {
+  static string RunContext(bool sound, int previewMode, string version, string root,
+                           bool launchAtSignIn, Action<bool> configureStartup) {
    try { SetProcessDPIAware(); } catch { }
    Application.EnableVisualStyles();
    Application.SetCompatibleTextRenderingDefault(false);
-   using (NightContext context = new NightContext(sound, previewMode, version, root)) {
+   using (NightContext context = new NightContext(sound, previewMode, version, root,
+                                                  launchAtSignIn, configureStartup)) {
     Application.Run(context);
     return context.RestartScript;
    }
@@ -74,19 +77,24 @@ namespace Night2155 {
   readonly string version, root;
   readonly ToolStripMenuItem updateItem;
   readonly System.Collections.Generic.List<Broadcast> windows = new System.Collections.Generic.List<Broadcast>();
-  readonly BroadcastSchedule schedule = new BroadcastSchedule();
-  ScheduleSettings settings = ScheduleSettings.Default;
+  readonly BroadcastQueue queue = new BroadcastQueue();
+  readonly Action<bool> configureStartup;
+  ScheduleSettings[] settings = ScheduleSettings.Defaults();
+  int activeWarningSlot = -1;
   Task<string> updateTask;
   DateTime nextUpdateCheck = DateTime.UtcNow.AddSeconds(5);
   string offeredVersion, downloadedVersion;
   bool installingUpdate, manualCheck;
   bool closing = false;
-  bool editingSettings, settingsLoadFailed;
+  bool editingSettings, settingsLoadFailed, launchAtSignIn, startupRegistrationFailed;
   public string RestartScript { get; private set; }
-  public NightContext(bool enableSound, int previewMode, string version, string root) {
+  public NightContext(bool enableSound, int previewMode, string version, string root,
+                      bool launchAtSignIn, Action<bool> configureStartup) {
    sound = enableSound;
    this.version = version;
    this.root = root;
+   this.launchAtSignIn = launchAtSignIn;
+   this.configureStartup = configureStartup;
    try { settings = ScheduleStore.Load(ScheduleStore.UserPath); }
    catch (IOException) { settingsLoadFailed = true; }
    catch (UnauthorizedAccessException) { settingsLoadFailed = true; }
@@ -96,14 +104,18 @@ namespace Night2155 {
    if (previewOnly) {
     // Start after the message loop is running, with no resident timer or tray icon.
     timer = new System.Windows.Forms.Timer { Interval = 50 };
-    timer.Tick += delegate { timer.Stop(); ShowBroadcast(previewMode == 2200, true); };
+    timer.Tick += delegate { timer.Stop(); ShowPreview(0, previewMode == 2200); };
     timer.Start();
     return;
    }
+   if (launchAtSignIn) {
+    try { configureStartup(true); }
+    catch (Exception) { startupRegistrationFailed = true; }
+   }
    ContextMenuStrip menu = new ContextMenuStrip();
    menu.Items.Add("放送の設定…", null, delegate { EditSettings(); });
-   menu.Items.Add("予告を試写", null, delegate { ShowBroadcast(false, true); });
-   menu.Items.Add("終了通知を試写", null, delegate { ShowBroadcast(true, true); });
+   menu.Items.Add(PreviewMenu("予告を試写", false));
+   menu.Items.Add(PreviewMenu("終了通知を試写", true));
    menu.Items.Add(new ToolStripSeparator());
    updateItem = new ToolStripMenuItem("更新を確認");
    updateItem.Click += delegate {
@@ -114,7 +126,7 @@ namespace Night2155 {
    menu.Items.Add(updateItem);
    menu.Items.Add("常駐を終了", null, delegate { ExitThread(); });
    tray = new NotifyIcon { Icon = SystemIcons.Information, Text = "おやすみ放送局 v" + version, ContextMenuStrip = menu, Visible = true };
-   tray.DoubleClick += delegate { ShowBroadcast(false, true); };
+   tray.DoubleClick += delegate { ShowPreview(0, false); };
    tray.BalloonTipClicked += delegate { ConfirmUpdate(); };
    timer = new System.Windows.Forms.Timer { Interval = 1000 };
    timer.Tick += delegate { CheckTime(); CheckUpdateTask(); };
@@ -122,16 +134,32 @@ namespace Night2155 {
   }
   void CheckTime() {
    if (editingSettings) return;
-   int due = schedule.TakeDue(DateTime.Now, settings);
-   if (due != 0) ShowBroadcast(due == 2200, false);
+   queue.Collect(DateTime.Now, settings);
+   PendingBroadcast next = windows.Count == 0 ? queue.TakeNext() : queue.TakeEndFor(activeWarningSlot);
+   if (next != null) ShowBroadcast(next.Slot, next.IsEnd, false, next.Settings, next.EndAt);
+  }
+  ToolStripMenuItem PreviewMenu(string label, bool end) {
+   var menu = new ToolStripMenuItem(label);
+   for (int slot = 0; slot < settings.Length; slot++) {
+    int selected = slot;
+    menu.DropDownItems.Add("放送 " + (slot + 1), null, delegate { ShowPreview(selected, end); });
+   }
+   return menu;
+  }
+  void ShowPreview(int slot, bool end) {
+   ScheduleSettings setting = settings[slot];
+   ShowBroadcast(slot, end, true, setting, DateTime.Now.AddMinutes(setting.LeadMinutes));
   }
   void EditSettings() {
    if (editingSettings) return;
    editingSettings = true;
    try {
-    using (var dialog = new ScheduleDialog(settings, ScheduleStore.UserPath, settingsLoadFailed)) {
+    using (var dialog = new ScheduleDialog(settings, ScheduleStore.UserPath, settingsLoadFailed, launchAtSignIn,
+                                            startupRegistrationFailed, configureStartup)) {
      if (dialog.ShowDialog() == DialogResult.OK) {
       settings = dialog.SavedSettings;
+      launchAtSignIn = dialog.LaunchAtSignIn;
+      startupRegistrationFailed = dialog.StartupRegistrationFailed;
       settingsLoadFailed = false;
      }
     }
@@ -166,7 +194,7 @@ namespace Night2155 {
    updateTask = Task.Run(() => RunUpdater(requestedVersion));
   }
   void ConfirmUpdate() {
-   if (offeredVersion == null || updateTask != null) return;
+   if (offeredVersion == null || updateTask != null || editingSettings) return;
    if (windows.Count > 0) {
     Notify("放送を閉じてから、通知領域の「更新する」を選んでください。");
     return;
@@ -195,8 +223,10 @@ namespace Night2155 {
     string nextScript = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                                       "OyasumiBroadcast", "versions", result, "2155.ps1");
     DateTime now = DateTime.Now;
-    DateTime day = settings.BroadcastDay(now);
-    bool inBroadcastPeriod = settings.RunsOn(day.DayOfWeek) && now >= day.AddMinutes(settings.WarningMinutes);
+    bool inBroadcastPeriod = Array.Exists(settings, setting => {
+     DateTime day = setting.BroadcastDay(now);
+     return setting.RunsOn(day.DayOfWeek) && now >= day.AddMinutes(setting.WarningMinutes);
+    });
     if (windows.Count == 0 && !inBroadcastPeriod && File.Exists(nextScript)) {
      RestartScript = nextScript;
      ExitThread();
@@ -230,14 +260,14 @@ namespace Night2155 {
    try {
     foreach (Broadcast w in windows.ToArray()) { if (!w.IsDisposed) w.Close(); }
     windows.Clear();
+    activeWarningSlot = -1;
    } finally { closing = false; }
   }
-  void ShowBroadcast(bool end, bool preview) {
+  void ShowBroadcast(int slot, bool end, bool preview, ScheduleSettings setting, DateTime endAt) {
    CloseWindows();
-   DateTime now = DateTime.Now;
-   DateTime endAt = preview ? now.AddMinutes(settings.LeadMinutes) : settings.EndAt(settings.BroadcastDay(now));
+   if (!end && !preview) activeWarningSlot = slot;
    foreach (Screen screen in Screen.AllScreens) {
-    Broadcast w = new Broadcast(screen, end, preview, settings, endAt, Dismiss);
+    Broadcast w = new Broadcast(screen, slot, end, preview, setting, endAt, Dismiss);
     windows.Add(w); w.Show();
    }
    foreach (Broadcast w in windows) { if (w.IsPrimary) { w.Activate(); w.FocusButton(); break; } }
@@ -256,12 +286,14 @@ namespace Night2155 {
   readonly DateTime opened = DateTime.Now;
   readonly DateTime endAt;
   readonly string broadcastTime;
+  readonly string broadcastLabel;
   readonly Color background, foreground, secondary;
   public bool IsPrimary { get; private set; }
-  public Broadcast(Screen screen, bool isEnd, bool isPreview, ScheduleSettings settings, DateTime endAt, Action dismissAll) {
+  public Broadcast(Screen screen, int slot, bool isEnd, bool isPreview, ScheduleSettings settings, DateTime endAt, Action dismissAll) {
    end = isEnd; preview = isPreview; dismiss = dismissAll; IsPrimary = screen.Primary;
    this.endAt = endAt;
    broadcastTime = ScheduleSettings.FormatTime(end ? settings.EndMinutes : settings.WarningMinutes);
+   broadcastLabel = "放送 " + (slot + 1) + (end ? "  /  終了放送" : "  /  予告放送");
    background = ColorTranslator.FromHtml(end ? "#172440" : "#F7E9CF");
    foreground = ColorTranslator.FromHtml(end ? "#F7EAC9" : "#594634");
    secondary = ColorTranslator.FromHtml(end ? "#B6C5E0" : "#89735E");
@@ -309,7 +341,7 @@ namespace Night2155 {
     Fill(g,"#F5D68B",808,33,69,69); Fill(g,"#172440",832,22,65,65);
    } else { Fill(g,"#EACB93",360,142,240,210); Fill(g,"#F3DCB3",381,157,198,182); }
    CenterText(g,broadcastTime,foreground,76,72,true,"Segoe UI");
-   CenterText(g,end?"おやすみ放送局  /  終了放送":"おやすみ放送局  /  予告放送",secondary,17,125,false,"Yu Gothic UI");
+   CenterText(g,broadcastLabel,secondary,17,125,false,"Yu Gothic UI");
    float bob=end?0:(float)(4*Math.Sin(elapsed*2));
    GraphicsState state=g.Save(); g.TranslateTransform(0,bob);
    Fill(g,end?"#435574":"#D8BD92",385,306,190,25);

@@ -22,6 +22,7 @@ public static class ScheduleTests {
   Expect(new Night2155.BroadcastSchedule(), end.AddTicks(-1), 2155);
   TestCustomSchedule();
   TestScheduleStorage();
+  TestThreeBroadcasts();
   System.Console.WriteLine("Schedule tests passed");
  }
 
@@ -57,16 +58,35 @@ public static class ScheduleTests {
 
  static void TestScheduleStorage() {
   var directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "oyasumi-test-" + System.Guid.NewGuid());
-  var path = System.IO.Path.Combine(directory, "schedule.ini");
+  var path = System.IO.Path.Combine(directory, "schedules.ini");
+  var legacy = System.IO.Path.Combine(directory, "schedule.ini");
   try {
-   if (Night2155.ScheduleStore.Load(path) != Night2155.ScheduleSettings.Default)
-    throw new System.Exception("An empty profile must use the default schedule");
-   Night2155.ScheduleStore.Save(path, new Night2155.ScheduleSettings(42, 720, 780));
-   Night2155.ScheduleStore.Save(path, new Night2155.ScheduleSettings(0, 1439, 0));
+   var defaults = Night2155.ScheduleStore.Load(path);
+   if (defaults.Length != 3 || defaults[0] != Night2155.ScheduleSettings.Default ||
+       defaults[1].Days != 0 || defaults[2].Days != 0)
+    throw new System.Exception("Only the first schedule should be active by default");
+
+   System.IO.Directory.CreateDirectory(directory);
+   const string original = "days=42\nwarning=12:00\nend=13:00";
+   System.IO.File.WriteAllText(legacy, original);
+   var migrated = Night2155.ScheduleStore.Load(path);
+   if (migrated[0].Days != 42 || migrated[0].WarningMinutes != 720 || migrated[0].EndMinutes != 780 ||
+       migrated[1].Days != 0 || migrated[2].Days != 0)
+    throw new System.Exception("The previous profile was not carried over into the first schedule");
+
+   migrated[1] = new Night2155.ScheduleSettings(16, 1439, 0);
+   migrated[2] = new Night2155.ScheduleSettings(4, 510, 540);
+   Night2155.ScheduleStore.Save(path, migrated);
+   migrated[0] = new Night2155.ScheduleSettings(0, 720, 780);
+   Night2155.ScheduleStore.Save(path, migrated);
    var stored = Night2155.ScheduleStore.Load(path);
-   if (stored.Days != 0 || stored.WarningMinutes != 1439 || stored.EndMinutes != 0)
-    throw new System.Exception("Schedule settings did not survive save and reload");
-   System.IO.File.WriteAllText(path, "days=128\nwarning=12:00\nend=13:00");
+   for (int slot = 0; slot < stored.Length; slot++)
+    if (!stored[slot].Matches(migrated[slot]))
+     throw new System.Exception("Schedule settings did not survive save and reload");
+   if (System.IO.File.ReadAllText(legacy) != original)
+    throw new System.Exception("Migration changed the previous profile");
+
+   System.IO.File.WriteAllText(path, System.IO.File.ReadAllText(path).Replace("days=0", "days=128"));
    try {
     Night2155.ScheduleStore.Load(path);
     throw new System.Exception("Invalid weekdays were accepted");
@@ -76,4 +96,39 @@ public static class ScheduleTests {
   }
  }
 
+ static void TestThreeBroadcasts() {
+  var settings = new[] {
+   new Night2155.ScheduleSettings(2, 480, 490),
+   new Night2155.ScheduleSettings(2, 480, 495),
+   new Night2155.ScheduleSettings(2, 485, 490)
+  };
+  var queue = new Night2155.BroadcastQueue();
+  var monday = new System.DateTime(2027, 1, 4, 8, 0, 0);
+  queue.Collect(monday, settings);
+  ExpectNext(queue, 0, false);
+  ExpectNext(queue, 1, false);
+  if (queue.TakeNext() != null) throw new System.Exception("Duplicate broadcast");
+  queue.Collect(monday.AddMinutes(5), settings);
+  ExpectNext(queue, 2, false);
+  queue.Collect(monday.AddMinutes(10), settings);
+  ExpectNext(queue, 0, true);
+  ExpectNext(queue, 2, true);
+  queue.Collect(monday.AddMinutes(15), settings);
+  ExpectNext(queue, 1, true);
+
+  queue = new Night2155.BroadcastQueue();
+  queue.Collect(monday, settings);
+  ExpectNext(queue, 0, false);
+  queue.Collect(monday.AddMinutes(15), settings);
+  ExpectNext(queue, 0, true);
+  ExpectNext(queue, 2, true);
+  ExpectNext(queue, 1, true);
+  if (queue.TakeNext() != null) throw new System.Exception("Stale warning was not replaced by its end notification");
+ }
+
+ static void ExpectNext(Night2155.BroadcastQueue queue, int slot, bool end) {
+  var next = queue.TakeNext();
+  if (next == null || next.Slot != slot || next.IsEnd != end)
+   throw new System.Exception("Unexpected slot or order in the broadcast queue");
+ }
 }

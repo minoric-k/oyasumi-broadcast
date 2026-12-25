@@ -7,6 +7,7 @@ namespace Night2155
     public sealed class ScheduleSettings
     {
         public const int AllDays = 0x7f;
+        public const int SlotCount = 3;
         public static readonly ScheduleSettings Default = new ScheduleSettings(AllDays, 21 * 60 + 55, 22 * 60);
         public int Days { get; private set; }
         public int WarningMinutes { get; private set; }
@@ -26,6 +27,17 @@ namespace Night2155
             Days = days;
             WarningMinutes = warningMinutes;
             EndMinutes = endMinutes;
+        }
+
+        public static ScheduleSettings[] Defaults()
+        {
+            var inactive = new ScheduleSettings(0, Default.WarningMinutes, Default.EndMinutes);
+            return new[] { Default, inactive, inactive };
+        }
+
+        public bool Matches(ScheduleSettings other)
+        {
+            return Days == other.Days && WarningMinutes == other.WarningMinutes && EndMinutes == other.EndMinutes;
         }
 
         public bool RunsOn(DayOfWeek day)
@@ -58,27 +70,45 @@ namespace Night2155
             get
             {
                 return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "OyasumiBroadcast", "schedule.ini");
+                    "OyasumiBroadcast", "schedules.ini");
             }
         }
 
-        public static ScheduleSettings Load(string path)
+        public static ScheduleSettings[] Load(string path)
         {
+            var settings = ScheduleSettings.Defaults();
             string[] lines;
             try { lines = File.ReadAllLines(path); }
-            catch (FileNotFoundException) { return ScheduleSettings.Default; }
-            catch (DirectoryNotFoundException) { return ScheduleSettings.Default; }
+            catch (FileNotFoundException)
+            {
+                string legacy = Path.Combine(Path.GetDirectoryName(path), "schedule.ini");
+                try { lines = File.ReadAllLines(legacy); }
+                catch (FileNotFoundException) { return settings; }
+                catch (DirectoryNotFoundException) { return settings; }
+                if (lines.Length != 3)
+                    throw new FormatException("Invalid legacy schedule settings.");
+                settings[0] = ReadSlot(lines, 0);
+                return settings;
+            }
+            catch (DirectoryNotFoundException) { return settings; }
 
+            if (lines.Length != settings.Length * 3)
+                throw new FormatException("Invalid schedule settings.");
+            for (int slot = 0; slot < settings.Length; slot++)
+                settings[slot] = ReadSlot(lines, slot * 3);
+            return settings;
+        }
+
+        private static ScheduleSettings ReadSlot(string[] lines, int offset)
+        {
             int days;
             TimeSpan warning;
             TimeSpan end;
-            if (lines.Length != 3 ||
-                !lines[0].StartsWith("days=", StringComparison.Ordinal) ||
-                !int.TryParse(lines[0].Substring(5), NumberStyles.None, CultureInfo.InvariantCulture, out days) ||
-                !ReadTime(lines[1], "warning=", out warning) ||
-                !ReadTime(lines[2], "end=", out end))
+            if (!lines[offset].StartsWith("days=", StringComparison.Ordinal) ||
+                !int.TryParse(lines[offset].Substring(5), NumberStyles.None, CultureInfo.InvariantCulture, out days) ||
+                !ReadTime(lines[offset + 1], "warning=", out warning) ||
+                !ReadTime(lines[offset + 2], "end=", out end))
                 throw new FormatException("Invalid schedule settings.");
-
             return new ScheduleSettings(days, (int)warning.TotalMinutes, (int)end.TotalMinutes);
         }
 
@@ -89,17 +119,22 @@ namespace Night2155
                 TimeSpan.TryParseExact(line.Substring(key.Length), @"hh\:mm", CultureInfo.InvariantCulture, out time);
         }
 
-        public static void Save(string path, ScheduleSettings settings)
+        public static void Save(string path, ScheduleSettings[] settings)
         {
+            if (settings.Length != ScheduleSettings.SlotCount)
+                throw new ArgumentException("Expected three schedules.", "settings");
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                File.WriteAllLines(temporary, new[] {
-                    "days=" + settings.Days.ToString(CultureInfo.InvariantCulture),
-                    "warning=" + ScheduleSettings.FormatTime(settings.WarningMinutes),
-                    "end=" + ScheduleSettings.FormatTime(settings.EndMinutes)
-                });
+                var lines = new System.Collections.Generic.List<string>();
+                foreach (ScheduleSettings slot in settings)
+                {
+                    lines.Add("days=" + slot.Days.ToString(CultureInfo.InvariantCulture));
+                    lines.Add("warning=" + ScheduleSettings.FormatTime(slot.WarningMinutes));
+                    lines.Add("end=" + ScheduleSettings.FormatTime(slot.EndMinutes));
+                }
+                File.WriteAllLines(temporary, lines.ToArray());
                 if (File.Exists(path))
                     File.Replace(temporary, path, null);
                 else

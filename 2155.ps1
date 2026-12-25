@@ -8,23 +8,52 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $shortcutPath = Join-Path ([Environment]::GetFolderPath('Startup')) '2155.lnk'
-try {
-    if (($InstallStartup -and $RemoveStartup) -or ($Preview -and ($InstallStartup -or $RemoveStartup))) {
-        throw 'Specify only one operation: InstallStartup, RemoveStartup, or Preview.'
-    }
-    if ($InstallStartup) {
+$profilePath = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OyasumiBroadcast'
+$startupDisabled = Join-Path $profilePath 'startup-disabled'
+
+function Set-UserStartup([bool]$Enabled) {
+    $shortcut = $null
+    if ($Enabled -or (Test-Path -LiteralPath $shortcutPath)) {
         $shell = New-Object -ComObject WScript.Shell
         $shortcut = $shell.CreateShortcut($shortcutPath)
+        if ((Test-Path -LiteralPath $shortcutPath) -and
+            ((Split-Path -Leaf $shortcut.TargetPath) -ne 'powershell.exe' -or
+             $shortcut.Arguments -notmatch '-File "[^"]+\\2155\.ps1"$')) {
+            throw 'The startup shortcut name is already used by another application.'
+        }
+    }
+    if ($Enabled) {
         $shortcut.TargetPath = Join-Path $PSHOME 'powershell.exe'
         $shortcut.Arguments = '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $root '2155.ps1') + '"'
         $shortcut.WorkingDirectory = $root
         $shortcut.WindowStyle = 7
         $shortcut.Save()
+        if (Test-Path -LiteralPath $startupDisabled) { Remove-Item -LiteralPath $startupDisabled -ErrorAction Stop }
+        return
+    }
+
+    New-Item -ItemType Directory -Path $profilePath -Force | Out-Null
+    $wasDisabled = Test-Path -LiteralPath $startupDisabled
+    Set-Content -LiteralPath $startupDisabled -Value 'disabled' -Encoding ASCII
+    try {
+        if (Test-Path -LiteralPath $shortcutPath) { Remove-Item -LiteralPath $shortcutPath -ErrorAction Stop }
+    } catch {
+        if (!$wasDisabled) { Remove-Item -LiteralPath $startupDisabled -ErrorAction SilentlyContinue }
+        throw
+    }
+}
+
+try {
+    if (($InstallStartup -and $RemoveStartup) -or ($Preview -and ($InstallStartup -or $RemoveStartup))) {
+        throw 'Specify only one operation: InstallStartup, RemoveStartup, or Preview.'
+    }
+    if ($InstallStartup) {
+        Set-UserStartup $true
         Write-Host 'Startup shortcut installed.'
         exit 0
     }
     if ($RemoveStartup) {
-        if (Test-Path -LiteralPath $shortcutPath) { Remove-Item -LiteralPath $shortcutPath }
+        Set-UserStartup $false
         Write-Host 'Startup shortcut removed. Exit the running app from its tray icon.'
         exit 0
     }
@@ -43,12 +72,14 @@ try {
     }
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
-    $sources = @('Night2155.cs','ScheduleSettings.cs','ScheduleDialog.cs') | ForEach-Object { Join-Path $root $_ }
+    $sources = @('Night2155.cs','ScheduleSettings.cs','ScheduleDialog.cs','BroadcastQueue.cs') | ForEach-Object { Join-Path $root $_ }
     Add-Type -Path $sources -ReferencedAssemblies 'System.Windows.Forms.dll','System.Drawing.dll','System.dll'
     $previewMode = 0
     if ($Preview) { $previewMode = [int]$Preview }
     $appVersion = (Get-Content -LiteralPath (Join-Path $root 'VERSION') -Raw).Trim()
-    [Night2155.Program]::Run((-not $Silent.IsPresent), $previewMode, $appVersion, $root)
+    $launchAtSignIn = !(Test-Path -LiteralPath $startupDisabled)
+    $configureStartup = [Action[bool]] { param($enabled) Set-UserStartup $enabled }
+    [Night2155.Program]::Run((-not $Silent.IsPresent), $previewMode, $appVersion, $root, $launchAtSignIn, $configureStartup)
 } catch {
     $log = Join-Path $env:TEMP '2155-error.log'
     $_ | Out-String | Set-Content -LiteralPath $log -Encoding UTF8
