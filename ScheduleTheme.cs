@@ -56,6 +56,11 @@ namespace Night2155
             using (var pen = new Pen(foreground) { DashStyle = DashStyle.Dot })
                 graphics.DrawRectangle(pen, Rectangle.Inflate(bounds, -5, -4));
         }
+
+        public static void PaintBackground(Graphics graphics, Rectangle bounds, Color background)
+        {
+            using (var brush = new SolidBrush(background)) graphics.FillRectangle(brush, bounds);
+        }
     }
 
     // Keep standard focus, keyboard and accessibility behavior for the interactive controls.
@@ -74,17 +79,14 @@ namespace Night2155
             FlatStyle = FlatStyle.Flat;
             FlatAppearance.BorderSize = 0;
             UseVisualStyleBackColor = false;
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.Opaque, true);
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.DoubleBuffer, false);
             Cursor = Cursors.Hand;
-        }
-
-        protected override void OnPaintBackground(PaintEventArgs e)
-        {
-            using (var brush = new SolidBrush(BackColor)) e.Graphics.FillRectangle(brush, e.ClipRectangle);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            ScheduleTheme.PaintBackground(e.Graphics, ClientRectangle, BackColor);
             bool primary = kind == ScheduleButtonKind.Primary;
             bool play = kind == ScheduleButtonKind.Play;
             bool hover = Enabled && ClientRectangle.Contains(PointToClient(MousePosition));
@@ -125,7 +127,8 @@ namespace Night2155
             BackColor = ScheduleTheme.Background;
             FlatStyle = FlatStyle.Flat;
             UseVisualStyleBackColor = false;
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.Opaque, true);
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.DoubleBuffer, false);
             Cursor = Cursors.Hand;
             Margin = day ? new Padding(0, 0, 3, 0) : new Padding(0, 1, 8, 1);
             Padding = day ? new Padding(0) : new Padding(9, 3, 2, 3);
@@ -133,13 +136,9 @@ namespace Night2155
             AutoSize = !day;
         }
 
-        protected override void OnPaintBackground(PaintEventArgs e)
-        {
-            using (var brush = new SolidBrush(BackColor)) e.Graphics.FillRectangle(brush, e.ClipRectangle);
-        }
-
         protected override void OnPaint(PaintEventArgs e)
         {
+            ScheduleTheme.PaintBackground(e.Graphics, ClientRectangle, BackColor);
             Color fill = Checked ? ScheduleTheme.Primary : ScheduleTheme.Input;
             Color ink = Checked ? ScheduleTheme.PrimaryText : ScheduleTheme.Text;
             Rectangle bounds = ClientRectangle;
@@ -179,7 +178,7 @@ namespace Night2155
 
         public SchedulePanel()
         {
-            DoubleBuffered = true;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.Opaque, true);
             BackColor = ScheduleTheme.Background;
             FillColor = ScheduleTheme.Background;
         }
@@ -187,6 +186,7 @@ namespace Night2155
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
+            ScheduleTheme.PaintBackground(e.Graphics, ClientRectangle, BackColor);
             ScheduleTheme.PaintBox(e.Graphics, ClientRectangle, 10, FillColor, ScheduleTheme.Line);
         }
     }
