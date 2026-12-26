@@ -53,7 +53,7 @@ namespace Night2155
             title.Margin = new Padding(0, 0, 0, 12);
             content.Controls.Add(title);
             tabs = new TabControl {
-                Size = new Size(700, 300), Margin = new Padding(0, 0, 0, 11), Appearance = TabAppearance.FlatButtons,
+                Size = new Size(700, 315), Margin = new Padding(0, 0, 0, 11), Appearance = TabAppearance.FlatButtons,
                 DrawMode = TabDrawMode.OwnerDrawFixed, SizeMode = TabSizeMode.Fixed, ItemSize = new Size(132, 36)
             };
             tabs.DrawItem += DrawTab;
@@ -187,7 +187,7 @@ namespace Night2155
                 Dock = DockStyle.Fill;
                 var sections = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(1, 5, 1, 1) };
                 sections.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-                sections.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                sections.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 Controls.Add(sections);
 
                 var appearance = Section(sections, 0);
@@ -255,7 +255,9 @@ namespace Night2155
                     ScheduleSettings.MaxLead, settings.LeadMinutes, settings.AdvanceEnabled, out advance, out advanceLead);
                 AddOffsetRow(offsets, 1, "Overdue", "警告する", "分後", ScheduleSettings.MinOverdueDelay,
                     ScheduleSettings.MaxOverdueDelay, settings.OverdueDelay, settings.OverdueEnabled, out overdue, out overdueDelay);
-                timingHint = new Label { AutoSize = true, ForeColor = ScheduleTheme.Text, Margin = new Padding(0, 3, 0, 0) };
+                timingHint = new Label {
+                    Name = "TimingHint", AutoSize = true, ForeColor = ScheduleTheme.Text, Margin = new Padding(0, 3, 0, 0)
+                };
                 timing.Controls.Add(timingHint, 0, 2);
 
                 endClock.ValueChanged += delegate { RefreshStatus(); };
@@ -374,6 +376,7 @@ namespace Night2155
                     timingHint.Text = "警告は終了日の翌日";
                 else
                     timingHint.Text = "";
+                timingHint.Visible = timingHint.Text.Length != 0;
                 if (Changed != null)
                     Changed();
             }

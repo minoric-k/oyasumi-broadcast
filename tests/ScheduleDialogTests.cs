@@ -85,6 +85,9 @@ public static class ScheduleDialogTests
                 overdue.Checked = true;
                 delay.SelectedItem = "25分後";
                 if (!delay.Enabled) throw new Exception("Enabling the warning did not enable its dropdown");
+                var hint = Named<Label>(second, "TimingHint");
+                if (!hint.Visible || hint.Text != "予告は終了日の前日" || !hint.Parent.ClientRectangle.Contains(hint.Bounds))
+                    throw new Exception("The midnight timing note must fit in the settings layout");
 
                 tabs.SelectedIndex = 2;
                 var third = tabs.TabPages[2];
@@ -193,7 +196,8 @@ public static class ScheduleDialogTests
             Application.DoEvents();
             string screenshot = Environment.GetEnvironmentVariable("OYASUMI_SETTINGS_SCREENSHOT");
             if (!String.IsNullOrEmpty(screenshot))
-                using (Bitmap image = Capture(dialog.Bounds)) image.Save(screenshot, ImageFormat.Png);
+                using (Bitmap image = Capture(dialog.RectangleToScreen(dialog.ClientRectangle)))
+                    image.Save(screenshot, ImageFormat.Png);
             foreach (Control control in controls)
             {
                 Rectangle bounds = control.RectangleToScreen(control.ClientRectangle);
