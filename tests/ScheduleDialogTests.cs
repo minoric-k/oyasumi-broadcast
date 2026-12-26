@@ -191,6 +191,9 @@ public static class ScheduleDialogTests
             Cursor.Position = dialog.PointToScreen(new Point(1, 1));
             dialog.Refresh();
             Application.DoEvents();
+            string screenshot = Environment.GetEnvironmentVariable("OYASUMI_SETTINGS_SCREENSHOT");
+            if (!String.IsNullOrEmpty(screenshot))
+                using (Bitmap image = Capture(dialog.Bounds)) image.Save(screenshot, ImageFormat.Png);
             foreach (Control control in controls)
             {
                 Rectangle bounds = control.RectangleToScreen(control.ClientRectangle);
@@ -199,7 +202,8 @@ public static class ScheduleDialogTests
                     int background = control.BackColor.ToArgb();
                     if (original.GetPixel(0, 0).ToArgb() != background ||
                         original.GetPixel(original.Width - 1, 0).ToArgb() != background)
-                        throw new Exception("The themed control has a visible rectangular background: " + control.Text);
+                        throw new Exception(String.Format("Unexpected background on {0} at {1}: expected #{2:X8}, got {3} and {4}",
+                            control.Text, bounds, background, original.GetPixel(0, 0), original.GetPixel(original.Width - 1, 0)));
 
                     // Simulate Windows invalidating only a strip of a label or button during repaint.
                     control.Invalidate(new Rectangle(control.Width / 4, 3, control.Width / 2, control.Height - 6));
@@ -215,9 +219,6 @@ public static class ScheduleDialogTests
                 }
             }
 
-            string screenshot = Environment.GetEnvironmentVariable("OYASUMI_SETTINGS_SCREENSHOT");
-            if (!String.IsNullOrEmpty(screenshot))
-                using (Bitmap image = Capture(dialog.Bounds)) image.Save(screenshot, ImageFormat.Png);
             Console.WriteLine("Windows settings remain clean during partial redraws.");
         }
         finally { Cursor.Position = previousCursor; }
