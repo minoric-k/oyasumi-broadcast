@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -55,6 +57,8 @@ public static class ScheduleDialogTests
                 var startup = Children(dialog).OfType<CheckBox>().Single(box => box.Text.StartsWith("Windows"));
                 var idle = Named<CheckBox>(dialog, "WaitWhenIdle");
                 var save = Children(dialog).OfType<Button>().Single(button => button.Text == "保存");
+                if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+                    VerifyWindowsPainting(dialog, startup, idle, save, Named<Button>(tabs.TabPages[0], "PreviewAdvance"));
                 var weekdays = Weekdays(tabs.TabPages[0]).ToArray();
                 if (weekdays.Length != 7 || weekdays.Any(day => !day.Visible || !day.Parent.ClientRectangle.Contains(day.Bounds)))
                     throw new Exception("All seven weekdays must be visible");
@@ -160,6 +164,63 @@ public static class ScheduleDialogTests
         VerifyDeadline(BroadcastKind.End);
         VerifyDeadline(BroadcastKind.Overdue);
         Console.WriteLine("Settings save and reload, all nine draft previews, dropdowns, and automatic dismissal passed.");
+    }
+
+    private static Bitmap Capture(Rectangle screenArea)
+    {
+        var image = new Bitmap(screenArea.Width, screenArea.Height);
+        try
+        {
+            using (Graphics graphics = Graphics.FromImage(image))
+                graphics.CopyFromScreen(screenArea.Location, Point.Empty, screenArea.Size);
+            return image;
+        }
+        catch
+        {
+            image.Dispose();
+            throw;
+        }
+    }
+
+    private static void VerifyWindowsPainting(Form dialog, params Control[] controls)
+    {
+        Point previousCursor = Cursor.Position;
+        try
+        {
+            dialog.Activate();
+            Cursor.Position = dialog.PointToScreen(new Point(1, 1));
+            dialog.Refresh();
+            Application.DoEvents();
+            foreach (Control control in controls)
+            {
+                Rectangle bounds = control.RectangleToScreen(control.ClientRectangle);
+                using (Bitmap original = Capture(bounds))
+                {
+                    int background = control.BackColor.ToArgb();
+                    if (original.GetPixel(0, 0).ToArgb() != background ||
+                        original.GetPixel(original.Width - 1, 0).ToArgb() != background)
+                        throw new Exception("The themed control has a visible rectangular background: " + control.Text);
+
+                    // Simulate Windows invalidating only a strip of a label or button during repaint.
+                    control.Invalidate(new Rectangle(control.Width / 4, 3, control.Width / 2, control.Height - 6));
+                    control.Update();
+                    Application.DoEvents();
+                    using (Bitmap repainted = Capture(bounds))
+                    {
+                        for (int y = 0; y < original.Height; y++)
+                            for (int x = 0; x < original.Width; x++)
+                                if (original.GetPixel(x, y) != repainted.GetPixel(x, y))
+                                    throw new Exception("Partial redraw changed the control's appearance: " + control.Text);
+                    }
+                }
+            }
+
+            string screenshot = Environment.GetEnvironmentVariable("OYASUMI_SETTINGS_SCREENSHOT");
+            if (!String.IsNullOrEmpty(screenshot))
+                using (Bitmap image = Capture(dialog.Bounds)) image.Save(screenshot, ImageFormat.Png);
+            Console.WriteLine("Windows settings remain clean during partial redraws.");
+        }
+        finally { Cursor.Position = previousCursor; }
     }
 
     private static void VerifyDeadline(BroadcastKind kind)

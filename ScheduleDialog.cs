@@ -36,11 +36,14 @@ namespace Night2155
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
-            AutoScaleMode = AutoScaleMode.Font;
+            AutoScaleDimensions = new SizeF(96, 96);
+            AutoScaleMode = AutoScaleMode.Dpi;
             AutoSize = true;
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
             Padding = new Padding(19, 14, 19, 14);
-            Font = SystemFonts.MessageBoxFont;
+            var uiFont = new Font(SystemFonts.MessageBoxFont.FontFamily, 10f);
+            Font = uiFont;
+            Disposed += delegate { uiFont.Dispose(); };
             BackColor = ScheduleTheme.Background;
             ForeColor = ScheduleTheme.Text;
 
@@ -50,7 +53,7 @@ namespace Night2155
             title.Margin = new Padding(0, 0, 0, 12);
             content.Controls.Add(title);
             tabs = new TabControl {
-                Size = new Size(700, 283), Margin = new Padding(0, 0, 0, 11), Appearance = TabAppearance.FlatButtons,
+                Size = new Size(700, 300), Margin = new Padding(0, 0, 0, 11), Appearance = TabAppearance.FlatButtons,
                 DrawMode = TabDrawMode.OwnerDrawFixed, SizeMode = TabSizeMode.Fixed, ItemSize = new Size(132, 36)
             };
             tabs.DrawItem += DrawTab;
@@ -119,8 +122,8 @@ namespace Night2155
             ScheduleTheme.PaintBox(e.Graphics, bounds, 9, selected ? ScheduleTheme.Primary : ScheduleTheme.SoftBlue);
             ScheduleTheme.DrawText(e.Graphics, tabs.TabPages[e.Index].Text, Font, bounds,
                 selected ? ScheduleTheme.PrimaryText : ScheduleTheme.Text);
-            if (selected && tabs.Focused)
-                ScheduleTheme.DrawFocus(e.Graphics, bounds, ScheduleTheme.PrimaryText, ScheduleTheme.Primary);
+            if ((e.State & DrawItemState.Focus) != 0)
+                ScheduleTheme.DrawFocus(e.Graphics, bounds, selected ? ScheduleTheme.PrimaryText : ScheduleTheme.Text);
         }
 
         private void RefreshTabs()

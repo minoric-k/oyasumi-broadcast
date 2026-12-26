@@ -41,14 +41,20 @@ namespace Night2155
 
         public static void DrawText(Graphics graphics, string text, Font font, Rectangle bounds, Color color, bool left = false)
         {
-            TextRenderer.DrawText(graphics, text, font, bounds, color,
-                (left ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter) | TextFormatFlags.VerticalCenter |
-                TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            using (var brush = new SolidBrush(color))
+            using (var format = new StringFormat {
+                Alignment = left ? StringAlignment.Near : StringAlignment.Center,
+                LineAlignment = StringAlignment.Center,
+                Trimming = StringTrimming.EllipsisCharacter,
+                FormatFlags = StringFormatFlags.NoWrap
+            })
+                graphics.DrawString(text, font, brush, bounds, format);
         }
 
-        public static void DrawFocus(Graphics graphics, Rectangle bounds, Color foreground, Color background)
+        public static void DrawFocus(Graphics graphics, Rectangle bounds, Color foreground)
         {
-            ControlPaint.DrawFocusRectangle(graphics, Rectangle.Inflate(bounds, -5, -4), foreground, background);
+            using (var pen = new Pen(foreground) { DashStyle = DashStyle.Dot })
+                graphics.DrawRectangle(pen, Rectangle.Inflate(bounds, -5, -4));
         }
     }
 
@@ -67,8 +73,14 @@ namespace Night2155
             BackColor = ScheduleTheme.Background;
             FlatStyle = FlatStyle.Flat;
             FlatAppearance.BorderSize = 0;
-            DoubleBuffered = true;
+            UseVisualStyleBackColor = false;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
             Cursor = Cursors.Hand;
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            using (var brush = new SolidBrush(BackColor)) e.Graphics.FillRectangle(brush, e.ClipRectangle);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -94,7 +106,7 @@ namespace Night2155
                 text.Width -= text.X + 5;
             }
             ScheduleTheme.DrawText(e.Graphics, Text, Font, text, ink);
-            if (Focused && ShowFocusCues) ScheduleTheme.DrawFocus(e.Graphics, ClientRectangle, ink, fill);
+            if (Focused && ShowFocusCues) ScheduleTheme.DrawFocus(e.Graphics, ClientRectangle, ink);
         }
 
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Invalidate(); }
@@ -110,12 +122,20 @@ namespace Night2155
             this.day = day;
             Text = label;
             Checked = selected;
-            DoubleBuffered = true;
+            BackColor = ScheduleTheme.Background;
+            FlatStyle = FlatStyle.Flat;
+            UseVisualStyleBackColor = false;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
             Cursor = Cursors.Hand;
             Margin = day ? new Padding(0, 0, 3, 0) : new Padding(0, 1, 8, 1);
             Padding = day ? new Padding(0) : new Padding(9, 3, 2, 3);
             Size = new Size(29, 28);
             AutoSize = !day;
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            using (var brush = new SolidBrush(BackColor)) e.Graphics.FillRectangle(brush, e.ClipRectangle);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -149,7 +169,7 @@ namespace Night2155
                 ScheduleTheme.DrawText(e.Graphics, Text, Font, text, ScheduleTheme.Text, true);
             }
             if (Focused && ShowFocusCues)
-                ScheduleTheme.DrawFocus(e.Graphics, bounds, day ? ink : ScheduleTheme.Text, day ? fill : BackColor);
+                ScheduleTheme.DrawFocus(e.Graphics, bounds, day ? ink : ScheduleTheme.Text);
         }
     }
 
